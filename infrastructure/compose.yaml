@@ -1,0 +1,267 @@
+# Personal Web Hub — one VPS, Docker Compose, reachable only through Tailscale.
+#
+#   cp .env.example .env    # fill in the values (never commit .env)
+#   docker compose --env-file .env -f infrastructure/compose.yaml --profile core up -d
+#   docker compose --env-file .env -f infrastructure/compose.yaml --profile core --profile services up -d
+#
+# Profiles: core = Traefik, Postgres + pgvector, local model; services = auth, ai, records,
+# notifications (images are built by lanes B and C; until then these entries are templates).
+# Every published port binds to HUB_BIND_ADDRESS (127.0.0.1 or the Tailscale address),
+# never 0.0.0.0: Docker publishes ports around ufw.
+
+name: personal-web-hub
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 50m
+    max-file: '3'
+
+x-hardening: &hardening
+  restart: unless-stopped
+  security_opt:
+    - no-new-privileges:true
+  logging: *logging
+
+# Shared settings of the NestJS services built on packages/service-kit.
+x-service: &service
+  <<: *hardening
+  profiles: [services]
+  read_only: true
+  tmpfs:
+    - /tmp:size=16m
+  cap_drop: [ALL]
+  user: '1000:1000'
+  mem_limit: 256m
+  depends_on:
+    postgres:
+      condition: service_healthy
+  healthcheck:
+    test:
+      [
+        'CMD',
+        'node',
+        '-e',
+        "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+      ]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 30s
+
+x-service-env: &service-env
+  NODE_ENV: production
+  PORT: '3000'
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  BUS_DATABASE_URL: postgres://hub_bus:${HUB_BUS_DB_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-hub}
+  HUB_TRUSTED_JWKS: ${HUB_TRUSTED_JWKS:-}
+
+services:
+  # ---------------------------------------------------------------- core ---
+  traefik:
+    <<: *hardening
+    profiles: [core]
+    image: traefik:v3.8.3
+    command:
+      - --configFile=/etc/traefik/traefik.yml
+    ports:
+      - ${HUB_BIND_ADDRESS:-127.0.0.1}:${HUB_HTTP_PORT:-8080}:8000
+    volumes:
+      - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./traefik/dynamic:/etc/traefik/dynamic:ro
+    networks: [public, edge, socket]
+    depends_on: [socket-proxy]
+    read_only: true
+    cap_drop: [ALL]
+    mem_limit: 128m
+    healthcheck:
+      test: ['CMD', 'traefik', 'healthcheck', '--configFile=/etc/traefik/traefik.yml']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  # Traefik reads container labels through this proxy, which allows only read-only
+  # container and network queries; the Docker socket itself is never given to Traefik.
+  socket-proxy:
+    <<: *hardening
+    profiles: [core]
+    image: tecnativa/docker-socket-proxy:3.4
+    environment:
+      CONTAINERS: '1'
+      NETWORKS: '1'
+      EVENTS: '1'
+      PING: '1'
+      VERSION: '1'
+      POST: '0'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [socket]
+    mem_limit: 64m
+
+  postgres:
+    <<: *hardening
+    profiles: [core]
+    image: pgvector/pgvector:0.8.7-pg18-trixie
+    command: ['postgres', '-c', 'config_file=/etc/postgresql/postgresql.conf']
+    environment:
+      POSTGRES_USER: hub_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+      POSTGRES_DB: ${POSTGRES_DB:-hub}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+      HUB_SERVICES: auth ai records notifications
+      HUB_BUS_DB_PASSWORD: ${HUB_BUS_DB_PASSWORD:-}
+      AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:-}
+      AI_DB_PASSWORD: ${AI_DB_PASSWORD:-}
+      RECORDS_DB_PASSWORD: ${RECORDS_DB_PASSWORD:-}
+      NOTIFICATIONS_DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD:-}
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+      - ./postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+    # No ports: Postgres is reachable only inside the Docker network.
+    networks: [backend]
+    shm_size: 256m
+    mem_limit: 1g
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U hub_admin -d "$${POSTGRES_DB}"']
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+
+  # Local model placeholder (llama.cpp server, OpenAI-compatible API on llm:8080).
+  # Weights are not in the repository: put a GGUF file into LLM_MODELS_DIR, see llm/README.md.
+  llm:
+    <<: *hardening
+    profiles: [core]
+    image: ${LLAMA_CPP_IMAGE:-ghcr.io/ggml-org/llama.cpp:server}
+    restart: on-failure:3
+    command:
+      - --model
+      - /models/${LLM_MODEL_FILE:-model.gguf}
+      - --host
+      - 0.0.0.0
+      - --port
+      - '8080'
+      - --ctx-size
+      - ${LLM_CONTEXT_SIZE:-4096}
+      - --threads
+      - ${LLM_THREADS:-3}
+    volumes:
+      - ${LLM_MODELS_DIR:-./llm/models}:/models:ro
+    networks: [backend]
+    read_only: true
+    cap_drop: [ALL]
+    mem_limit: ${LLM_MEMORY_LIMIT:-3500m}
+    healthcheck:
+      test: ['CMD', 'curl', '-fsS', 'http://127.0.0.1:8080/health']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 120s
+
+  # ------------------------------------------------------------ services ---
+  # Routers: every external request passes the "hub-secure" chain, which ends with
+  # ForwardAuth to auth /v1/auth/verify (see traefik/dynamic/middlewares.yml).
+  auth:
+    <<: *service
+    image: ${HUB_IMAGE_PREFIX:-ghcr.io/owner/personal-web-hub}-auth:${HUB_VERSION:-latest}
+    environment:
+      <<: *service-env
+      SERVICE_NAME: auth
+      DATABASE_URL: postgres://svc_auth:${AUTH_DB_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-hub}
+      SERVICE_JWT_PRIVATE_JWK: ${AUTH_JWT_PRIVATE_JWK:-}
+    networks: [edge, backend]
+    labels:
+      traefik.enable: 'true'
+      traefik.docker.network: personal-web-hub_edge
+      traefik.http.services.auth.loadbalancer.server.port: '3000'
+      # Sign-in and device pairing must work without a session: rate limited, no ForwardAuth.
+      traefik.http.routers.auth-public.rule: PathPrefix(`/v1/auth/login`) || PathPrefix(`/v1/auth/pair`)
+      traefik.http.routers.auth-public.entrypoints: web
+      traefik.http.routers.auth-public.middlewares: hub-public@file
+      traefik.http.routers.auth-public.service: auth
+      # /v1/auth/verify is internal (Traefik → auth) and never routed from outside.
+      traefik.http.routers.auth.rule: PathPrefix(`/v1/auth`) && !Path(`/v1/auth/verify`)
+      traefik.http.routers.auth.entrypoints: web
+      traefik.http.routers.auth.middlewares: hub-secure@file
+      traefik.http.routers.auth.service: auth
+
+  ai:
+    <<: *service
+    image: ${HUB_IMAGE_PREFIX:-ghcr.io/owner/personal-web-hub}-ai:${HUB_VERSION:-latest}
+    mem_limit: 384m
+    environment:
+      <<: *service-env
+      SERVICE_NAME: ai
+      DATABASE_URL: postgres://svc_ai:${AI_DB_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-hub}
+      SERVICE_JWT_PRIVATE_JWK: ${AI_JWT_PRIVATE_JWK:-}
+      LLM_BASE_URL: http://llm:8080
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+    # egress: the only service that calls cloud models (ADR 019).
+    networks: [edge, backend, egress]
+    labels:
+      traefik.enable: 'true'
+      traefik.docker.network: personal-web-hub_edge
+      traefik.http.services.ai.loadbalancer.server.port: '3000'
+      traefik.http.routers.ai.rule: PathPrefix(`/v1/ai`)
+      traefik.http.routers.ai.entrypoints: web
+      traefik.http.routers.ai.middlewares: hub-secure@file
+      traefik.http.routers.ai.service: ai
+
+  records:
+    <<: *service
+    image: ${HUB_IMAGE_PREFIX:-ghcr.io/owner/personal-web-hub}-records:${HUB_VERSION:-latest}
+    environment:
+      <<: *service-env
+      SERVICE_NAME: records
+      DATABASE_URL: postgres://svc_records:${RECORDS_DB_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-hub}
+      SERVICE_JWT_PRIVATE_JWK: ${RECORDS_JWT_PRIVATE_JWK:-}
+    networks: [edge, backend]
+    labels:
+      traefik.enable: 'true'
+      traefik.docker.network: personal-web-hub_edge
+      traefik.http.services.records.loadbalancer.server.port: '3000'
+      traefik.http.routers.records.rule: PathPrefix(`/v1/records`) || PathPrefix(`/v1/links`) || PathPrefix(`/v1/search`)
+      traefik.http.routers.records.entrypoints: web
+      traefik.http.routers.records.middlewares: hub-secure@file
+      traefik.http.routers.records.service: records
+
+  notifications:
+    <<: *service
+    image: ${HUB_IMAGE_PREFIX:-ghcr.io/owner/personal-web-hub}-notifications:${HUB_VERSION:-latest}
+    environment:
+      <<: *service-env
+      SERVICE_NAME: notifications
+      DATABASE_URL: postgres://svc_notifications:${NOTIFICATIONS_DB_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-hub}
+      SERVICE_JWT_PRIVATE_JWK: ${NOTIFICATIONS_JWT_PRIVATE_JWK:-}
+    # egress: push via FCM and Emergency e-mail via SMTP.
+    networks: [edge, backend, egress]
+    labels:
+      traefik.enable: 'true'
+      traefik.docker.network: personal-web-hub_edge
+      traefik.http.services.notifications.loadbalancer.server.port: '3000'
+      traefik.http.routers.notifications.rule: PathPrefix(`/v1/reminders`) || PathPrefix(`/v1/notifications`)
+      traefik.http.routers.notifications.entrypoints: web
+      # SSE stream /v1/notifications/stream: the chain has no response buffering.
+      traefik.http.routers.notifications.middlewares: hub-secure@file
+      traefik.http.routers.notifications.service: notifications
+
+networks:
+  # Traefik's published port lives here; nothing else joins it.
+  public: {}
+  # Traefik ↔ services. Internal: services get no Internet access from it.
+  edge:
+    internal: true
+  # Services ↔ Postgres and the local model.
+  backend:
+    internal: true
+  # Traefik ↔ socket proxy.
+  socket:
+    internal: true
+  # Outbound Internet for the services that need it (ai, notifications).
+  egress: {}
+
+volumes:
+  pgdata: {}
