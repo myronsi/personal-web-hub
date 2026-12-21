@@ -1,0 +1,12 @@
+# gitleaks configuration: the default rules plus a few paths that only hold hashes.
+title = "personal-web-hub"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Lockfile integrity hashes and the license text"
+paths = [
+  '''^pnpm-lock\.yaml$''',
+  '''^LICENSE$''',
+]

@@ -1,0 +1,57 @@
+# Personal Web Hub
+
+Самостоятельно размещаемое приложение для одного пользователя: записи, документы, встречи,
+цели, напоминания и AI-чат в одном месте. Работает на одном VPS в Docker Compose и доступно
+только через Tailscale. Лицензия — [AGPL-3.0](LICENSE).
+
+Технический фундамент (стек, границы сервисов, контракты, безопасность) описан в документе
+проекта; решения уровня кода — в [`documentation/adr/`](documentation/adr/).
+
+## Структура
+
+```
+apps/hub-app/        клиент на Tauri 2 (Android, Windows, Linux) — в работе
+services/            auth, ai, records, notifications (NestJS) — в работе
+packages/contracts/  zod-схемы: конверт и события, ошибки RFC 9457, заголовки, OpenAPI
+packages/service-kit/ основа сервисов: outbox, pg-boss, потребители, логи, auth-guard, /healthz
+packages/crypto/     шифрование локальных данных (XChaCha20-Poly1305, Argon2id, HKDF)
+infrastructure/      compose.yaml, Postgres + pgvector, Traefik, локальная модель
+documentation/adr/   записи архитектурных решений
+```
+
+## Сборка и проверки
+
+Нужен Node.js 24. pnpm ставить не обязательно — его версию задаёт `packageManager`,
+а запускает corepack:
+
+```sh
+corepack pnpm install
+corepack pnpm build
+corepack pnpm test              # юнит-тесты и SQL-тесты на PGlite, без Docker
+corepack pnpm lint
+corepack pnpm typecheck
+corepack pnpm format:check
+corepack pnpm test:integration  # тесты с настоящим Postgres; без Docker пропускаются
+```
+
+Задачи запускает Turborepo. Если его бинарник не может стартовать (например, Windows Smart
+App Control блокирует неподписанные программы), скрипт `scripts/run-task.mjs` выполняет те же
+задачи через `pnpm -r` в порядке зависимостей.
+
+## Запуск инфраструктуры
+
+```sh
+cp .env.example .env            # заполнить; .env никогда не коммитится
+docker compose --env-file .env -f infrastructure/compose.yaml --profile core config
+docker compose --env-file .env -f infrastructure/compose.yaml --profile core up -d
+```
+
+Профиль `core` — Traefik, Postgres + pgvector и локальная модель, `services` — четыре сервиса.
+Порты публикуются только на `HUB_BIND_ADDRESS` (адрес Tailscale или `127.0.0.1`).
+Подробности — в `infrastructure/postgres/README.md` и `infrastructure/llm/README.md`.
+
+## Безопасность
+
+Секреты в репозиторий не попадают: `.env` в `.gitignore`, gitleaks в CI и в pre-commit-хуке
+(`corepack pnpm hooks:install`, нужен установленный gitleaks). Об уязвимостях — только через
+приватный канал, см. [SECURITY.md](SECURITY.md).
