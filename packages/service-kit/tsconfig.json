@@ -1,0 +1,14 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
+    "paths": {
+      "@hub/service-kit": ["./src/index.ts"],
+      "@hub/service-kit/testing": ["./src/testing/index.ts"],
+      "@hub/service-kit/testing/pglite": ["./src/testing/pglite.ts"]
+    }
+  },
+  "include": ["src", "test", "example", "vitest.config.ts", "vitest.integration.config.ts"]
+}
