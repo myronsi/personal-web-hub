@@ -83,8 +83,8 @@ describe('Outbox', () => {
       ),
     ).rejects.toThrow(/must be published by auth/);
     await expect(
-      // @ts-expect-error — missing required fields
       db.transaction((tx) =>
+        // @ts-expect-error — missing required fields
         outbox.enqueue(tx, 'records.record.created', { recordId: 'records:note:1' }),
       ),
     ).rejects.toThrow();
