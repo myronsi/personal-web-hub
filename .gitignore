@@ -1,15 +1,12 @@
-# Dependencies
 node_modules/
 .pnpm-store/
 
-# Build output
 dist/
 build/
 coverage/
 *.tsbuildinfo
 .turbo/
 
-# Rust / Tauri
 target/
 apps/*/src-tauri/target/
 apps/*/src-tauri/gen/
@@ -19,7 +16,6 @@ apps/*/src-tauri/gen/
 *.deb
 *.AppImage
 
-# Secrets and local environment — never commit
 .env
 .env.*
 !.env.example
@@ -29,14 +25,14 @@ apps/*/src-tauri/gen/
 *.jks
 *.keystore
 
-# Local model weights
 infrastructure/llm/models/
 *.gguf
 
-# Editors and OS
 .vscode/*
 !.vscode/extensions.json
 .idea/
 .DS_Store
 Thumbs.db
 *.log
+
+.claude/worktrees/
