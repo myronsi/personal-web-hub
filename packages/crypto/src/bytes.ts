@@ -2,7 +2,6 @@ import { bytesToUtf8, equalBytes, randomBytes, utf8ToBytes } from '@noble/cipher
 
 export { bytesToUtf8, utf8ToBytes, randomBytes };
 
-/** Constant-time comparison. */
 export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
   return equalBytes(a, b);
 }
@@ -17,7 +16,6 @@ export function concatBytes(...parts: Uint8Array[]): Uint8Array {
   return result;
 }
 
-/** base64url without padding (RFC 4648 §5); works in Node and in WebViews. */
 export function toBase64Url(bytes: Uint8Array): string {
   let binary = '';
   for (const byte of bytes) {
@@ -35,7 +33,6 @@ export function fromBase64Url(text: string): Uint8Array {
   return Uint8Array.from(binary, (char) => char.charCodeAt(0));
 }
 
-/** Overwrites a buffer with zeros once a key is no longer needed (best effort in JS). */
 export function wipe(bytes: Uint8Array): void {
   bytes.fill(0);
 }

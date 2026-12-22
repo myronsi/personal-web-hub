@@ -47,7 +47,6 @@ export class RecordsController {
     @Inject(OutboxRelay) private readonly relay: OutboxRelay,
   ) {}
 
-  /** User endpoint (the default): the change and its event commit in one transaction. */
   @Post()
   @HttpCode(201)
   async create(
@@ -77,7 +76,6 @@ export class RecordsController {
     return toDto(row);
   }
 
-  /** Readable by the user and by services holding `records:read` (e.g. ai). */
   @Get(':id')
   @AllowPrincipals('user', 'service')
   @RequireScopes('records:read')

@@ -10,7 +10,11 @@ because events must be published by the service their subject names.
 - `src/memory-events.handler.ts` — an idempotent event handler registered in `onModuleInit`.
 - `src/openapi.ts` — OpenAPI 3.1 document from the zod schemas.
 - `src/main.ts` — container entry point: migrations, then the HTTP server.
-- `migrations/0001_records.sql` — the service's own tables (unqualified, own schema only).
+- `migrations/0001_records.sql` — the service's own tables, unqualified: the migration runner
+  sets `search_path` to the service schema.
 
-Tests: `test/example-service.test.ts` (HTTP surface with fakes) and
-`test/example-flow.test.ts` (real SQL on PGlite).
+`src/records.schemas.ts` keeps the request and response schemas next to the example; in a real
+service they live in `packages/contracts` (changed in agreement with the COO).
+
+Tests: `test/example-service.test.ts` runs the HTTP surface on PGlite with real SQL and an
+in-memory bus; `test/pg-boss-flow.test.ts` runs outbox → pg-boss → consumer end to end.

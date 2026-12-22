@@ -9,28 +9,17 @@ import { API_VERSION, PATHS } from '../api.js';
 import { EVENT_DEFINITIONS } from '../events/registry.js';
 import { PROBLEM_CONTENT_TYPE, ProblemDetailsSchema, HTTP_STATUS_TITLES } from '../problem.js';
 
-// Server-side only: adds `.openapi()` to zod schemas created after this import (zod 4 does
-// not patch existing instances). Schemas in this package name themselves with zod's own
-// `.meta({ id })`, which the generator reads without the extension, so clients never load it.
 extendZodWithOpenApi(z);
 
 export { OpenAPIRegistry, type RouteConfig };
 
-/** The generated OpenAPI 3.1 document. */
 export type OpenApiDocument = ReturnType<OpenApiGeneratorV31['generateDocument']>;
 
-/** Security scheme names used in generated documents. */
 export const SECURITY_SCHEMES = {
-  /** External request authenticated by Traefik ForwardAuth (identity assertion header). */
   gateway: 'gatewayIdentity',
-  /** Internal service-to-service call with a service JWT. */
   service: 'serviceToken',
 } as const;
 
-/**
- * A registry with the two shared security schemes. Schemas named with `.meta({ id })`
- * (such as ProblemDetails) become components automatically when a route uses them.
- */
 export function createApiRegistry(): OpenAPIRegistry {
   const registry = new OpenAPIRegistry();
   registry.registerComponent('securitySchemes', SECURITY_SCHEMES.gateway, {
@@ -49,7 +38,6 @@ export function createApiRegistry(): OpenAPIRegistry {
   return registry;
 }
 
-/** Responses for the given error statuses, all `application/problem+json`. */
 export function problemResponses(...statuses: number[]): NonNullable<RouteConfig['responses']> {
   const responses: NonNullable<RouteConfig['responses']> = {};
   for (const status of statuses) {
@@ -62,20 +50,14 @@ export function problemResponses(...statuses: number[]): NonNullable<RouteConfig
 }
 
 export interface OpenApiDocumentInfo {
-  /** Service name, e.g. `records`. */
   service: string;
   title?: string;
   description?: string;
-  /** Version of the service build; the API version is in the paths. */
   version: string;
 }
 
 const VERSIONED_PATH = new RegExp(`^/${API_VERSION}/`);
 
-/**
- * Generates an OpenAPI 3.1 document. Every route must be versioned (`/v1/...`),
- * except the unversioned health check.
- */
 export function generateOpenApiDocument(
   registry: OpenAPIRegistry,
   info: OpenApiDocumentInfo,
@@ -100,7 +82,6 @@ export function generateOpenApiDocument(
   });
 }
 
-/** Registers the envelope of every known event as a component, for an event catalogue. */
 export function registerEventSchemas(registry: OpenAPIRegistry): void {
   for (const definition of EVENT_DEFINITIONS) {
     const pascal = definition.type
@@ -108,7 +89,6 @@ export function registerEventSchemas(registry: OpenAPIRegistry): void {
       .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
       .join('');
     const name = `${pascal}V${definition.version}`;
-    // `.meta()` returns a new schema instance, created after the extension above.
     registry.register(name, definition.envelope.meta({ description: definition.description }));
   }
 }

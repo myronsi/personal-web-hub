@@ -9,12 +9,6 @@ import {
 import type { Logger } from '../logging/logger.js';
 import { LOGGER } from '../nest/tokens.js';
 
-/**
- * Accepts `x-request-id` (or makes one) and the W3C `traceparent`, echoes the request id
- * in the response and runs the rest of the request inside that context, so every log line
- * and outgoing call carries it. Logs one line per request (method, path without query,
- * status, duration) — never bodies or headers.
- */
 @Injectable()
 export class RequestContextMiddleware implements NestMiddleware {
   constructor(@Inject(LOGGER) private readonly logger: Logger) {}

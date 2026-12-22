@@ -1,4 +1,3 @@
-/** Injection tokens of ServiceKitModule. */
 export const SERVICE_CONFIG = Symbol('hub:service-config');
 export const LOGGER = Symbol('hub:logger');
 export const DATABASE = Symbol('hub:database');

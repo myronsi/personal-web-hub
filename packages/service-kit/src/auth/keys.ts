@@ -6,7 +6,6 @@ export interface ServiceKeyPair {
   publicJwk: JWK;
 }
 
-/** A new Ed25519 key pair for service tokens (or, for auth, identity assertions). */
 export async function generateServiceKeyPair(): Promise<ServiceKeyPair> {
   const { privateKey, publicKey } = await generateKeyPair(TOKEN_ALGORITHM, {
     crv: 'Ed25519',

@@ -1,6 +1,5 @@
 import { problem, PROBLEM_TYPES, type ProblemDetails, type ProblemInit } from '@hub/contracts';
 
-/** Throw from anywhere in a handler; the filter answers with this problem document. */
 export class ProblemError extends Error {
   readonly problem: ProblemDetails;
 

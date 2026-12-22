@@ -30,16 +30,13 @@ import { DATABASE, EVENT_BUS, HEALTH_CHECKS, LOGGER, SERVICE_CONFIG } from './to
 
 export interface ServiceKitModuleOptions {
   config: ServiceConfig;
-  /** Extra health checks next to the database check. */
   healthChecks?: (db: Database) => HealthCheck[];
   outbox?: OutboxRelayOptions;
-  /** Start the outbox relay and the bus consumers (default true; tests may turn it off). */
   background?: boolean;
 }
 
 const MODULE_OPTIONS = Symbol('hub:service-kit-options');
 
-/** Starts and stops the bus, consumers and outbox relay with the application. */
 class ServiceKitLifecycle implements OnApplicationBootstrap, OnApplicationShutdown {
   constructor(
     @Inject(MODULE_OPTIONS) private readonly options: ServiceKitModuleOptions,
@@ -50,7 +47,6 @@ class ServiceKitLifecycle implements OnApplicationBootstrap, OnApplicationShutdo
     @Inject(LOGGER) private readonly logger: Logger,
   ) {}
 
-  // Handlers are registered in onModuleInit of the service's providers, which runs first.
   async onApplicationBootstrap(): Promise<void> {
     if (this.options.background === false) {
       return;
@@ -68,11 +64,6 @@ class ServiceKitLifecycle implements OnApplicationBootstrap, OnApplicationShutdo
   }
 }
 
-/**
- * Wires a service: config, JSON logger, database, token issuer/verifier, global auth guard,
- * problem+json filter, request-id middleware, /healthz, outbox and its relay, pg-boss bus
- * and the idempotent event consumer. Import it once in the service's root module.
- */
 @Global()
 @Module({})
 export class ServiceKitModule implements NestModule {

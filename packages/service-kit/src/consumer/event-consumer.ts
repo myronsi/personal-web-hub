@@ -24,12 +24,6 @@ interface Registration {
 
 export type ConsumeResult = 'handled' | 'duplicate' | 'skipped';
 
-/**
- * Idempotent event consumer. For every delivery, in one transaction of the service DB:
- * insert (consumer, event id) into `processed_events`; if it was already there the event
- * is a duplicate and is dropped; otherwise the handler runs with the same `tx`, so its
- * changes and the dedup row commit (or roll back) together.
- */
 export class EventConsumer {
   private readonly registrations = new Map<string, Registration>();
 
@@ -39,10 +33,6 @@ export class EventConsumer {
     private readonly logger: Logger,
   ) {}
 
-  /**
-   * Registers a handler. `versions` are the event versions this handler understands;
-   * deliveries of other versions (e.g. during a version transition) are skipped.
-   */
   on<TType extends EventType>(
     type: TType,
     handler: EventHandler<TType>,
@@ -65,7 +55,6 @@ export class EventConsumer {
     return [...this.registrations.keys()];
   }
 
-  /** Subscribes every registered handler on the bus. */
   async attach(bus: EventBus): Promise<void> {
     for (const registration of this.registrations.values()) {
       await bus.subscribe(
@@ -76,7 +65,6 @@ export class EventConsumer {
     }
   }
 
-  /** Handles one delivery; throws to make the bus retry. */
   async consume(raw: unknown): Promise<ConsumeResult> {
     const envelope = parseEnvelope(raw);
     const registration = this.registrations.get(envelope.type);

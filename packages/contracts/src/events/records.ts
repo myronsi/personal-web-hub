@@ -2,9 +2,7 @@ import { z } from 'zod';
 import { GlobalIdSchema } from '../global-id.js';
 import { defineEvent } from './define.js';
 
-/** Record type slug from `record_types`, e.g. `note`, `task`, `meeting`, `document`. */
 export const RecordTypeSchema = z.string().regex(/^[a-z][a-z0-9_]{0,63}$/);
-/** Names of the fields that changed; values are read through the records API. */
 const changedFields = z.array(z.string().min(1).max(64)).max(256);
 
 export const LinkKindSchema = z.enum(['relates_to', 'participant', 'outcome', 'source']);

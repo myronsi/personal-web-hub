@@ -85,7 +85,7 @@ describe('createEvent', () => {
       createEvent('auth.login.succeeded', {
         userId: 'u1',
         method: 'totp',
-        // @ts-expect-error — not part of the contract
+        // @ts-expect-error -- not part of the contract
         totpSecret: 'synthetic-not-a-secret',
       }),
     ).toThrow();

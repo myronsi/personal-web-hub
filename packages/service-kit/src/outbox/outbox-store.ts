@@ -8,7 +8,6 @@ export interface OutboxRow {
   attempts: number;
 }
 
-/** A locked batch of pending rows; other relay instances skip them until commit. */
 export interface OutboxBatch {
   readonly rows: readonly OutboxRow[];
   markSent(id: string): Promise<void>;
@@ -16,14 +15,11 @@ export interface OutboxBatch {
 }
 
 export interface OutboxStore {
-  /** Runs `fn` with up to `limit` pending rows locked; commits when it returns. */
   withPendingBatch<T>(limit: number, fn: (batch: OutboxBatch) => Promise<T>): Promise<T>;
   countPending(): Promise<number>;
-  /** Deletes sent rows older than the given age. */
   purgeSent(olderThanSeconds: number): Promise<number>;
 }
 
-/** Postgres implementation over the service's `outbox` table. */
 export class PgOutboxStore implements OutboxStore {
   constructor(private readonly db: Database) {}
 

@@ -1,10 +1,5 @@
 import type { Migration } from './migrations.js';
 
-/**
- * Tables service-kit needs in every service schema. Run them before the service's own
- * migrations: `runMigrations({ db, migrations: [...serviceKitMigrations, ...own] })`.
- * They are unqualified and land in the service schema through search_path.
- */
 export const serviceKitMigrations: readonly Migration[] = [
   {
     id: 'service-kit/0001_outbox',

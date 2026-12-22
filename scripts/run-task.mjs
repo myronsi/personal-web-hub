@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// Runs a workspace task through Turborepo (ADR 001). Where the turbo binary cannot start —
-// for example Windows Smart App Control blocks unsigned executables — it falls back to
-// `pnpm -r run`, building dependencies first so tasks see the same inputs as with turbo.
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 
@@ -32,7 +29,6 @@ console.warn(
     '[run-task] Falling back to "pnpm -r run" (topological order, no cache).',
 );
 
-// pnpm sets npm_execpath: a JS entry point (pnpm <= 10) or a native executable (pnpm 11+).
 const execPath = process.env.npm_execpath;
 const pnpm = !execPath
   ? ['corepack', ['pnpm']]

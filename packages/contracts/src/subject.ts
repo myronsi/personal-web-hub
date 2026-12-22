@@ -2,13 +2,8 @@ import { z } from 'zod';
 
 const SEGMENT = '[a-z][a-z0-9]*(?:_[a-z0-9]+)*';
 
-/**
- * Event subject: `<service>.<entity>.<action>`, every segment lowercase snake_case,
- * the action in the past tense (e.g. `records.record.created`).
- */
 export const SUBJECT_PATTERN = new RegExp(`^${SEGMENT}\\.${SEGMENT}\\.${SEGMENT}$`);
 
-/** A subject pattern for subscriptions: any segment may be `*` (exactly one segment). */
 export const SUBJECT_FILTER_PATTERN = new RegExp(
   `^(?:${SEGMENT}|\\*)\\.(?:${SEGMENT}|\\*)\\.(?:${SEGMENT}|\\*)$`,
 );
@@ -48,10 +43,6 @@ export function formatSubject(parts: SubjectParts): Subject {
   return subject;
 }
 
-/**
- * Checks a subject against a filter where `*` matches exactly one segment,
- * e.g. `records.record.*` matches `records.record.created`.
- */
 export function subjectMatches(filter: string, subject: string): boolean {
   if (!SUBJECT_FILTER_PATTERN.test(filter) || !isSubject(subject)) {
     return false;

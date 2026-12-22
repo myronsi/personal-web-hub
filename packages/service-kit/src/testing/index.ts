@@ -6,7 +6,6 @@ import type { DeliveryHandler, EventBus, SubscriptionOptions } from '../bus/even
 import type { ServiceConfig } from '../config/config.js';
 import type { Database, Queryable, QueryResult } from '../db/database.js';
 
-/** Key pairs for the given services plus the `trusted` map every service would get. */
 export async function createTestKeys(services: readonly string[] = ['auth']): Promise<{
   pairs: Record<string, ServiceKeyPair>;
   trusted: Record<string, JWK>;
@@ -22,7 +21,6 @@ export async function createTestKeys(services: readonly string[] = ['auth']): Pr
   return { pairs, trusted };
 }
 
-/** A complete ServiceConfig for tests; URLs point nowhere and keys are generated. */
 export async function createTestConfig(
   service: string,
   overrides: Partial<ServiceConfig> = {},
@@ -55,7 +53,6 @@ export async function createTestConfig(
   return { config, pairs };
 }
 
-/** Headers Traefik would add after ForwardAuth, signed with the given auth key. */
 export async function forwardAuthHeaders(
   authPair: ServiceKeyPair,
   identity: { userId: string; deviceId?: string },
@@ -69,7 +66,6 @@ export async function forwardAuthHeaders(
   };
 }
 
-/** `Authorization` header of an internal call from `caller` to `target`. */
 export async function serviceAuthHeaders(
   callerPair: ServiceKeyPair,
   caller: string,
@@ -82,7 +78,6 @@ export async function serviceAuthHeaders(
   };
 }
 
-/** In-process bus: records published events and delivers them to subscribed handlers. */
 export class InMemoryBus implements EventBus {
   readonly published: EventEnvelope[] = [];
   private readonly handlers = new Map<string, DeliveryHandler>();
@@ -113,10 +108,6 @@ export interface RecordedQuery {
   inTransaction: boolean;
 }
 
-/**
- * Fake Database that records SQL and answers through `respond` (default: no rows).
- * Good for controller tests; use `createPgliteDatabase` to run real SQL.
- */
 export class RecordingDatabase implements Database {
   readonly queries: RecordedQuery[] = [];
   transactions = 0;

@@ -8,10 +8,6 @@ export const TraceparentSchema = z
   .regex(TRACEPARENT_PATTERN, 'Must be a W3C traceparent (version 00)')
   .meta({ example: '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01' });
 
-/**
- * Envelope of every event. `data` carries ids and changed fields only:
- * never secrets and never password-vault content.
- */
 export const EventEnvelopeSchema = z
   .object({
     id: z
@@ -34,7 +30,6 @@ export type EventEnvelope<TType extends string = string, TData = unknown> = Omit
   data: TData;
 };
 
-/** Builds the typed envelope schema of one event version. */
 export function envelopeSchemaFor<
   TType extends string,
   TVersion extends number,

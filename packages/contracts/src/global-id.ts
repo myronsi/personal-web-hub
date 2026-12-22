@@ -1,6 +1,5 @@
 import { z } from 'zod';
 
-/** Global id of any Hub object: `service:type:id`, e.g. `records:goal:45`. */
 export type GlobalId = `${string}:${string}:${string}`;
 
 export interface GlobalIdParts {

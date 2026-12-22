@@ -5,25 +5,17 @@ import { randomBytes, utf8ToBytes } from './bytes.js';
 import { KEY_LENGTH } from './aead.js';
 
 export interface Argon2idParams {
-  /** Memory in KiB. */
   memoryKiB: number;
-  /** Iterations. */
   iterations: number;
   parallelism: number;
 }
 
-/**
- * Defaults for deriving a key from a passphrase on the client: 64 MiB, 3 passes
- * (RFC 9106, second recommended option, with parallelism 1 for JavaScript).
- * Store the params and the salt next to the encrypted data so the key can be derived again.
- */
 export const DEFAULT_ARGON2ID_PARAMS: Readonly<Argon2idParams> = Object.freeze({
   memoryKiB: 64 * 1024,
   iterations: 3,
   parallelism: 1,
 });
 
-/** Lowest params accepted (OWASP minimum for Argon2id). */
 export const MIN_ARGON2ID_PARAMS: Readonly<Argon2idParams> = Object.freeze({
   memoryKiB: 19 * 1024,
   iterations: 2,
@@ -38,15 +30,10 @@ export function generateSalt(): Uint8Array {
 
 export interface DeriveKeyOptions {
   params?: Argon2idParams;
-  /** Allow params below the minimum; only for tests. */
   allowWeakParams?: boolean;
   onProgress?: (fraction: number) => void;
 }
 
-/**
- * Derives a 256-bit key from a passphrase with Argon2id. Runs asynchronously in small
- * steps, so a UI stays responsive.
- */
 export async function deriveKeyFromPassphrase(
   passphrase: string,
   salt: Uint8Array,
@@ -76,10 +63,6 @@ export async function deriveKeyFromPassphrase(
   });
 }
 
-/**
- * Derives an independent subkey from a high-entropy key with HKDF-SHA256, e.g. one key
- * per local table from the device key in the OS keystore. `purpose` must be unique per use.
- */
 export function deriveSubkey(
   masterKey: Uint8Array,
   purpose: string,

@@ -2,27 +2,21 @@ import type { EventEnvelope } from '@hub/contracts';
 import type { Logger } from '../logging/logger.js';
 import type { OutboxStore } from './outbox-store.js';
 
-/** Where the relay hands events: pg-boss now, JetStream later (ADR 017). */
 export interface EventPublisher {
   publish(event: EventEnvelope): Promise<void>;
 }
 
 export interface OutboxRelayOptions {
   batchSize?: number;
-  /** Pause between polls when the outbox is empty. */
   pollIntervalMs?: number;
-  /** First retry delay; doubles per attempt. */
   retryBaseMs?: number;
   retryMaxMs?: number;
-  /** Sent rows older than this are deleted (default 7 days). */
   retentionSeconds?: number;
-  /** How often to purge sent rows (default hourly). */
   purgeIntervalMs?: number;
   now?: () => Date;
   random?: () => number;
 }
 
-/** Exponential backoff with ±20 % jitter, capped. `attempt` starts at 1. */
 export function retryDelayMs(
   attempt: number,
   baseMs: number,
@@ -34,11 +28,6 @@ export function retryDelayMs(
   return Math.round(Math.min(maxMs, exponential * jitter));
 }
 
-/**
- * Background worker: reads pending outbox rows, publishes each event, marks it sent;
- * on failure records the error and retries later with backoff. Rows are never dropped:
- * a growing pending count is a health signal (category B).
- */
 export class OutboxRelay {
   private readonly options: Required<OutboxRelayOptions>;
   private timer: NodeJS.Timeout | undefined;
@@ -64,7 +53,6 @@ export class OutboxRelay {
     };
   }
 
-  /** Publishes one batch. Returns how many rows were sent and failed. */
   async relayOnce(): Promise<{ sent: number; failed: number }> {
     return this.store.withPendingBatch(this.options.batchSize, async (batch) => {
       let sent = 0;
@@ -103,7 +91,6 @@ export class OutboxRelay {
     this.schedule(0);
   }
 
-  /** Wakes the relay now, e.g. right after a transaction that enqueued events committed. */
   wake(): void {
     if (this.running && this.active === undefined) {
       this.schedule(0);

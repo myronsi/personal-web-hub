@@ -7,12 +7,6 @@ import {
   type QueryResult,
 } from '../db/database.js';
 
-/**
- * A Database over PGlite (Postgres compiled to WebAssembly, in process, no Docker).
- * Use it to test SQL, migrations and outbox/consumer flows in `pnpm test`. It is one
- * session with one user: privileges between schemas are not exercised here — that is
- * what `test:integration` with a real Postgres is for.
- */
 export class PgliteDatabase implements Database {
   private constructor(
     readonly pg: PGlite,
@@ -27,8 +21,6 @@ export class PgliteDatabase implements Database {
     return new PgliteDatabase(pg, schema);
   }
 
-  // Like node-postgres: without parameters a query may hold several statements (simple
-  // protocol, used by migrations); with parameters it is one prepared statement.
   private static wrap(runner: Pick<PGlite, 'query' | 'exec'>): Queryable {
     return {
       query: async <R extends object>(

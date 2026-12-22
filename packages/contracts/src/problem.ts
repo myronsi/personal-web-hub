@@ -1,9 +1,7 @@
 import { z } from 'zod';
 
-/** RFC 9457 media type. */
 export const PROBLEM_CONTENT_TYPE = 'application/problem+json';
 
-/** Problem types used across Hub services. Generic HTTP errors use `about:blank`. */
 export const PROBLEM_TYPES = {
   blank: 'about:blank',
   validation: 'urn:hub:problem:validation-error',
@@ -44,7 +42,6 @@ export const ProblemFieldErrorSchema = z
   })
   .meta({ id: 'ProblemFieldError' });
 
-/** RFC 9457 problem details. Extension members are allowed. */
 export const ProblemDetailsSchema = z
   .looseObject({
     type: z.string().default(PROBLEM_TYPES.blank),
@@ -73,7 +70,6 @@ export interface ProblemInit {
   [extension: string]: unknown;
 }
 
-/** Builds a problem document; the title defaults to the HTTP status phrase. */
 export function problem(status: number, init: ProblemInit = {}): ProblemDetails {
   const { type, title, ...rest } = init;
   const result: ProblemDetails = {
@@ -89,7 +85,6 @@ export function problem(status: number, init: ProblemInit = {}): ProblemDetails 
   return result;
 }
 
-/** Converts a zod error path to a JSON Pointer. */
 export function toJsonPointer(path: readonly PropertyKey[]): string {
   if (path.length === 0) {
     return '';
@@ -99,7 +94,6 @@ export function toJsonPointer(path: readonly PropertyKey[]): string {
     .reduce((pointer, segment) => `${pointer}/${segment}`, '');
 }
 
-/** Field errors for a 400 validation problem, from a zod error. */
 export function fieldErrorsFromZod(error: z.ZodError): ProblemFieldError[] {
   return error.issues.map((issue) => ({
     pointer: toJsonPointer(issue.path),

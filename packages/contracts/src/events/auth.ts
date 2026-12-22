@@ -22,7 +22,6 @@ export const authLoginFailed = defineEvent(
   'auth.login.failed',
   1,
   z.strictObject({
-    /** Absent when the attempt could not be tied to the user. */
     userId: userId.optional(),
     deviceId: deviceId.optional(),
     method: LoginMethodSchema,

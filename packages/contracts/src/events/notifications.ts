@@ -5,8 +5,6 @@ import { defineEvent } from './define.js';
 export const AlertLevelSchema = z.enum(['info', 'warning', 'critical', 'emergency']);
 export const DeliveryChannelSchema = z.enum(['feed', 'push', 'sse', 'email']);
 
-// The document names these `notification.delivered` and `reminder.fired`; they follow the
-// subject rule <service>.<entity>.<action> here, with the service prefix (ADR 030).
 export const notificationsNotificationDelivered = defineEvent(
   'notifications.notification.delivered',
   1,
@@ -24,7 +22,6 @@ export const notificationsReminderFired = defineEvent(
   1,
   z.strictObject({
     reminderId: GlobalIdSchema,
-    /** The object the reminder is about, e.g. a task record. */
     subject: GlobalIdSchema.optional(),
     firedAt: z.iso.datetime({ offset: true }),
   }),

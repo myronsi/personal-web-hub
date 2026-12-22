@@ -10,25 +10,16 @@ import {
 } from './event-bus.js';
 
 export interface PgBossBusOptions {
-  /** This service: owner of its queues. */
   service: string;
   logger: Logger;
-  /** Connection of the shared bus user, or a ready PgBoss instance (tests). */
   connectionString?: string;
   schema?: string;
   boss?: PgBoss;
-  /** Extra pg-boss options, e.g. `{ schedule: true }` in notifications. */
   bossOptions?: Partial<ConstructorOptions>;
 }
 
 const DEFAULT_RETRY_LIMIT = 10;
 
-/**
- * EventBus over pg-boss. `publish` uses pg-boss pub/sub: one job per subscribed queue,
- * with the event id as job id (a re-published event does not create a second job while
- * the first is kept). Handlers run with retries and exponential backoff; after the last
- * retry the job moves to `<service>/dead-letter`.
- */
 export class PgBossBus implements EventBus {
   readonly boss: PgBoss;
   private started = false;
@@ -44,7 +35,6 @@ export class PgBossBus implements EventBus {
         connectionString: options.connectionString,
         schema: options.schema ?? 'pgboss',
         application_name: `${options.service}-bus`,
-        // The schema is created by infrastructure/postgres and owned by the bus user.
         createSchema: false,
         ...options.bossOptions,
       });

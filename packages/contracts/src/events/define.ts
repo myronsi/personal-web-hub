@@ -9,17 +9,12 @@ export interface EventDefinition<
 > {
   readonly type: TType;
   readonly version: TVersion;
-  /** The service that publishes the event: the first segment of the subject. */
   readonly source: string;
   readonly description: string;
   readonly data: TData;
   readonly envelope: ReturnType<typeof envelopeSchemaFor<TType, TVersion, TData>>;
 }
 
-/**
- * Declares one version of an event. Data schemas must be strict objects, so an
- * unexpected field (for example a secret) makes `createEvent` throw instead of leaking.
- */
 export function defineEvent<TType extends string, TVersion extends number, TData extends z.ZodType>(
   type: TType,
   version: TVersion,

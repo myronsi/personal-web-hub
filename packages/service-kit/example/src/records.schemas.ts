@@ -1,7 +1,6 @@
 import { GlobalIdSchema } from '@hub/contracts';
 import { z } from 'zod';
 
-// In a real service these live in packages/contracts (agreed with the COO).
 export const CreateRecordSchema = z
   .strictObject({
     type: z.enum(['note', 'task']),

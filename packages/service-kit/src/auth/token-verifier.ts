@@ -20,14 +20,12 @@ export class TokenVerificationError extends Error {
   }
 }
 
-/** Verifies identity assertions (from auth) and service tokens (from trusted services). */
 export class TokenVerifier {
   private constructor(
     readonly service: string,
     private readonly keys: ReadonlyMap<string, CryptoKey>,
   ) {}
 
-  /** @param trusted public JWKs by issuer service name. */
   static async create(service: string, trusted: Record<string, JWK>): Promise<TokenVerifier> {
     const entries = await Promise.all(
       Object.entries(trusted).map(
@@ -73,7 +71,6 @@ export class TokenVerifier {
     }
   }
 
-  /** Verifies a service token addressed to this service. */
   async verifyServiceToken(token: string): Promise<ServiceTokenClaims> {
     const { issuer, key } = this.keyFor(token);
     if (issuer === this.service) {
@@ -87,7 +84,6 @@ export class TokenVerifier {
     return claims.data;
   }
 
-  /** Verifies the identity assertion that ForwardAuth passed in `X-Hub-Identity`. */
   async verifyIdentityAssertion(token: string): Promise<IdentityAssertionClaims> {
     const { issuer, key } = this.keyFor(token);
     if (issuer !== IDENTITY_ASSERTION_ISSUER) {

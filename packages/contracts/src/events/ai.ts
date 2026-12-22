@@ -10,7 +10,6 @@ export const aiMemoryUpdated = defineEvent(
   z.strictObject({
     factId: GlobalIdSchema,
     change: z.enum(['created', 'superseded', 'deleted']),
-    /** The fact this one replaces: old facts are superseded, not deleted silently. */
     supersedes: GlobalIdSchema.optional(),
   }),
   'A fact in the user memory was added, replaced or deleted.',

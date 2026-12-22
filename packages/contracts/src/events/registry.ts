@@ -8,7 +8,6 @@ import type { EventDefinition } from './define.js';
 import { notificationsEvents } from './notifications.js';
 import { recordsEvents } from './records.js';
 
-/** Every event version known to the contracts. Add a new version next to the old one. */
 export const EVENT_DEFINITIONS = [
   ...authEvents,
   ...recordsEvents,
@@ -36,7 +35,6 @@ export type EventDataInput<
   TVersion extends EventVersion<TType> = EventVersion<TType>,
 > = z.input<EventDefinitionOf<TType, TVersion>['data']>;
 
-/** A parsed, known event: a discriminated union on `type`. */
 export type HubEvent = {
   [TType in EventType]: EventEnvelope<TType, EventData<TType>>;
 }[EventType];
@@ -79,20 +77,13 @@ export function getEventDefinition(type: string, version?: number): EventDefinit
 }
 
 export interface CreateEventOptions {
-  /** Publishing service; must match the subject prefix. Defaults to it. */
   source?: string;
-  /** Trace of the request that caused the event; a child span is derived from it. */
   traceparent?: string;
-  /** Defaults to the latest version of the event. */
   version?: number;
   occurredAt?: Date;
   id?: string;
 }
 
-/**
- * Creates a validated event envelope. Throws if `data` does not match the schema,
- * including any field the schema does not declare.
- */
 export function createEvent<TType extends EventType>(
   type: TType,
   data: EventDataInput<TType>,
@@ -116,14 +107,12 @@ export function createEvent<TType extends EventType>(
   return definition.envelope.parse(envelope) as HubEventOf<TType>;
 }
 
-/** Validates an incoming envelope and its data against the registry. */
 export function parseEvent(raw: unknown): HubEvent {
   const envelope = EventEnvelopeSchema.parse(raw);
   const definition = getEventDefinition(envelope.type, envelope.version);
   return definition.envelope.parse(raw) as HubEvent;
 }
 
-/** Like `parseEvent`, but validates only the envelope: for events this build does not know. */
 export function parseEnvelope(raw: unknown): EventEnvelope {
   return EventEnvelopeSchema.parse(raw);
 }

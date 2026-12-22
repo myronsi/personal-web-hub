@@ -6,7 +6,6 @@ export interface QueryResult<R> {
   rowCount: number | null;
 }
 
-/** Anything that runs SQL: the pool, or the client of an open transaction. */
 export interface Queryable {
   query<R extends object = Record<string, unknown>>(
     text: string,
@@ -14,10 +13,6 @@ export interface Queryable {
   ): Promise<QueryResult<R>>;
 }
 
-/**
- * The service's database. `transaction` hands out a `Queryable` bound to one transaction:
- * write the domain change and `outbox.enqueue(tx, ...)` through the same `tx`.
- */
 export interface Database extends Queryable {
   readonly schema: string;
   transaction<T>(fn: (tx: Queryable) => Promise<T>): Promise<T>;
@@ -42,10 +37,6 @@ export interface PgDatabaseOptions {
   statementTimeoutMs?: number;
 }
 
-/**
- * node-postgres pool whose connections use `search_path = <schema>, extensions`, so the
- * service addresses its own tables unqualified and can use the pgvector type.
- */
 export class PgDatabase implements Database {
   readonly pool: pg.Pool;
 

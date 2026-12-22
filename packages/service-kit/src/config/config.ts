@@ -11,36 +11,25 @@ const jsonString = <T extends z.ZodType>(schema: T) =>
     }
   });
 
-/** A public or private JWK, kept opaque here; jose validates it on import. */
 export const JwkSchema = z.looseObject({
   kty: z.string(),
   crv: z.string().optional(),
   x: z.string(),
 });
 
-/** Postgres schema of a service: a plain identifier (no quoting needed). */
 export const SCHEMA_NAME_PATTERN = /^[a-z][a-z0-9_]{0,62}$/;
 
-/**
- * Environment every service reads. Values come from `.env` (never committed);
- * see `.env.example` at the repository root.
- */
 export const serviceEnvSchema = z.object({
   SERVICE_NAME: z.string().regex(SERVICE_NAME_PATTERN),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('production'),
   HOST: z.string().default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(SERVICE_PORT),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
-  /** Connection of the service's own database user (rights only on its schema). */
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
-  /** Defaults to SERVICE_NAME. */
   DATABASE_SCHEMA: z.string().regex(SCHEMA_NAME_PATTERN).optional(),
-  /** Connection of the shared bus user that owns the pg-boss schema. */
   BUS_DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
   BUS_SCHEMA: z.string().regex(SCHEMA_NAME_PATTERN).default('pgboss'),
-  /** This service's Ed25519 private key as a JWK (JSON), for service tokens. */
   SERVICE_JWT_PRIVATE_JWK: jsonString(JwkSchema.extend({ d: z.string() })),
-  /** Public JWKs of trusted issuers: {"auth": {...}, "ai": {...}}. Must include "auth". */
   HUB_TRUSTED_JWKS: jsonString(z.record(z.string().regex(SERVICE_NAME_PATTERN), JwkSchema)),
 });
 
@@ -67,10 +56,6 @@ export class ConfigError extends Error {
   }
 }
 
-/**
- * Reads and validates the service environment. Error messages name the variables
- * but never print their values.
- */
 export function loadServiceConfig(
   env: Record<string, string | undefined> = process.env,
 ): ServiceConfig {

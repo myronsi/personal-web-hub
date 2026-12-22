@@ -20,14 +20,11 @@ import {
   serviceKitMigrations,
 } from '../../src/index.js';
 
-// Runs the real infrastructure/postgres init script in the image used by compose.yaml and
-// checks the boundaries it promises. Needs a Docker daemon; skipped otherwise.
 const IMAGE = 'pgvector/pgvector:0.8.7-pg18-trixie';
 const initScript = fileURLToPath(
   new URL('../../../../infrastructure/postgres/init/10-hub-schemas.sh', import.meta.url),
 );
-// Synthetic, throw-away passwords for a container that lives only during this test.
-const PASSWORDS = {
+const SYNTHETIC_TEST_PASSWORDS = {
   POSTGRES_PASSWORD: 'admin-test-only',
   HUB_BUS_DB_PASSWORD: 'bus-test-only',
   AUTH_DB_PASSWORD: 'auth-test-only',
@@ -61,7 +58,11 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
 
   beforeAll(async () => {
     container = await new GenericContainer(IMAGE)
-      .withEnvironment({ ...PASSWORDS, POSTGRES_USER: 'hub_admin', POSTGRES_DB: 'hub' })
+      .withEnvironment({
+        ...SYNTHETIC_TEST_PASSWORDS,
+        POSTGRES_USER: 'hub_admin',
+        POSTGRES_DB: 'hub',
+      })
       .withCopyFilesToContainer([
         {
           source: initScript,
@@ -95,10 +96,10 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
     return db;
   }
   const SERVICES = {
-    auth: PASSWORDS.AUTH_DB_PASSWORD,
-    ai: PASSWORDS.AI_DB_PASSWORD,
-    records: PASSWORDS.RECORDS_DB_PASSWORD,
-    notifications: PASSWORDS.NOTIFICATIONS_DB_PASSWORD,
+    auth: SYNTHETIC_TEST_PASSWORDS.AUTH_DB_PASSWORD,
+    ai: SYNTHETIC_TEST_PASSWORDS.AI_DB_PASSWORD,
+    records: SYNTHETIC_TEST_PASSWORDS.RECORDS_DB_PASSWORD,
+    notifications: SYNTHETIC_TEST_PASSWORDS.NOTIFICATIONS_DB_PASSWORD,
   };
 
   it('each service migrates only its own schema', async () => {
@@ -148,7 +149,7 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
   });
 
   it('outbox → pg-boss (bus role) → consumer works across two services', async () => {
-    const busUrl = url('hub_bus', PASSWORDS.HUB_BUS_DB_PASSWORD);
+    const busUrl = url('hub_bus', SYNTHETIC_TEST_PASSWORDS.HUB_BUS_DB_PASSWORD);
     const recordsBus = new PgBossBus({
       service: 'records',
       logger: silent,

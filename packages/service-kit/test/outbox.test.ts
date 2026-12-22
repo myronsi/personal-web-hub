@@ -84,7 +84,7 @@ describe('Outbox', () => {
     ).rejects.toThrow(/must be published by auth/);
     await expect(
       db.transaction((tx) =>
-        // @ts-expect-error — missing required fields
+        // @ts-expect-error -- missing required fields
         outbox.enqueue(tx, 'records.record.created', { recordId: 'records:note:1' }),
       ),
     ).rejects.toThrow();
@@ -133,7 +133,6 @@ describe('OutboxRelay', () => {
     expect(rows[0]).toMatchObject({ attempts: 1, last_error: 'bus unavailable' });
     expect(new Date(rows[0]!.next_attempt_at).toISOString()).toBe('2026-01-01T00:00:01.000Z');
 
-    // The retry time (in 2026) is in the past for the database clock, so the next run retries.
     now = new Date();
     expect(await relay.relayOnce()).toEqual({ sent: 1, failed: 0 });
     expect(publisher.published).toHaveLength(1);

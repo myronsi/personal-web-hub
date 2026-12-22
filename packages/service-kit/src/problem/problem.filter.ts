@@ -28,7 +28,6 @@ const STATUS_TYPES: Record<number, string> = {
   429: PROBLEM_TYPES.rateLimited,
 };
 
-/** Converts any thrown value into an RFC 9457 problem document. */
 export function toProblem(error: unknown): { problem: ProblemDetails; unexpected: boolean } {
   if (error instanceof ProblemError) {
     return { problem: { ...error.problem }, unexpected: false };
@@ -64,7 +63,6 @@ export function toProblem(error: unknown): { problem: ProblemDetails; unexpected
       unexpected: false,
     };
   }
-  // Unknown errors never leak their message or stack to the caller.
   return { problem: problem(500, { type: PROBLEM_TYPES.internal }), unexpected: true };
 }
 

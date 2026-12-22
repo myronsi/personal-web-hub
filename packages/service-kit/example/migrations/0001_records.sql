@@ -1,4 +1,3 @@
--- Tables are unqualified: the migration runner sets search_path to the service schema.
 CREATE TABLE records (
   id uuid PRIMARY KEY,
   type text NOT NULL,

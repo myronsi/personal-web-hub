@@ -4,7 +4,6 @@ import { join } from 'node:path';
 import { assertSchemaName, quoteIdent, type Database } from './database.js';
 
 export interface Migration {
-  /** Unique, stable id; files use their name without `.sql`, e.g. `0001_notes`. */
   id: string;
   sql: string;
 }
@@ -18,7 +17,6 @@ export class MigrationError extends Error {
 
 const FILE_PATTERN = /^(\d{4})_[a-z0-9_]+\.sql$/;
 
-/** Loads `NNNN_name.sql` files from a directory, ordered by name. */
 export async function loadMigrations(directory: string): Promise<Migration[]> {
   const files = (await readdir(directory)).filter((file) => file.endsWith('.sql')).sort();
   const migrations: Migration[] = [];
@@ -31,7 +29,6 @@ export async function loadMigrations(directory: string): Promise<Migration[]> {
   return migrations;
 }
 
-/** Schemas no service migration may touch. Each service also must not touch other services' schemas. */
 const FOREIGN_SCHEMAS = [
   'public',
   'pgboss',
@@ -56,10 +53,6 @@ function stripCommentsAndLiterals(sql: string): string {
     .replace(/'(?:[^']|'')*'/g, "''");
 }
 
-/**
- * Static check that a migration stays inside its own schema. This is a safety net for
- * mistakes; the real boundary is the database user, which has rights only on its schema.
- */
 export function findSchemaViolations(sql: string, schema: string): string[] {
   const code = stripCommentsAndLiterals(sql);
   const problems: string[] = [];
@@ -93,16 +86,9 @@ function checksum(sql: string): string {
 export interface RunMigrationsOptions {
   db: Database;
   migrations: readonly Migration[];
-  /** Log progress; defaults to silence. */
   log?: (message: string, fields?: Record<string, unknown>) => void;
 }
 
-/**
- * Applies pending migrations to the service's own schema, all in one transaction under an
- * advisory lock (safe when several replicas start together). Applied migrations are recorded
- * in `<schema>.schema_migrations` with a checksum; editing an applied file is an error.
- * Statements that cannot run in a transaction (e.g. CREATE INDEX CONCURRENTLY) are not supported.
- */
 export async function runMigrations(options: RunMigrationsOptions): Promise<string[]> {
   const { db, migrations } = options;
   const schema = db.schema;

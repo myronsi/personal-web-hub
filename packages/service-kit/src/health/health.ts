@@ -7,9 +7,7 @@ import type { Logger } from '../logging/logger.js';
 import { HEALTH_CHECKS, LOGGER } from '../nest/tokens.js';
 
 export interface HealthCheck {
-  /** Short name shown in the response, e.g. `database`. */
   name: string;
-  /** Resolves when healthy; throws (or times out) otherwise. */
   check(): Promise<void>;
 }
 
@@ -64,10 +62,6 @@ export async function runHealthChecks(
   return report;
 }
 
-/**
- * `GET /healthz`: 200 `{status:"ok"}` or 503 `{status:"fail"}`, with per-check results and
- * no error details (the heartbeat logs are public). Not routed through Traefik.
- */
 @Controller()
 export class HealthController {
   constructor(

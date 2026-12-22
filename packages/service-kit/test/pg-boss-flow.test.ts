@@ -15,8 +15,6 @@ import { PgliteDatabase } from '../src/testing/pglite.js';
 
 const silent = pino({ level: 'silent' });
 
-// Three in-process Postgres instances stand in for: the records schema, the notifications
-// schema and the shared pg-boss schema (separate connections in production).
 const busPg = new PGlite();
 const newBoss = () =>
   new PgBoss({
@@ -82,7 +80,6 @@ describe('outbox → pg-boss → idempotent consumer', () => {
     await expect.poll(() => handled.length, { timeout: 15_000, interval: 200 }).toBe(1);
     expect(handled).toEqual([event.id]);
 
-    // A second publish of the same event (e.g. the relay crashed before marking it sent).
     await recordsBus.publish(event);
     await new Promise((resolve) => setTimeout(resolve, 3000));
     expect(handled).toEqual([event.id]);

@@ -19,12 +19,9 @@ export class ServiceCallError extends Error {
 }
 
 export interface ServiceClientOptions {
-  /** Target service name; also the token audience. */
   target: string;
-  /** Internal base URL, e.g. `http://records:3000`. */
   baseUrl: string;
   issuer: TokenIssuer;
-  /** Defaults to global fetch. */
   fetch?: typeof fetch;
   timeoutMs?: number;
 }
@@ -36,11 +33,6 @@ export interface ServiceRequestOptions {
   signal?: AbortSignal;
 }
 
-/**
- * HTTP client for internal calls over the Docker network: adds a fresh service token,
- * `x-request-id` and `traceparent`, sends and parses JSON, and turns problem responses
- * into `ServiceCallError`.
- */
 export class ServiceClient {
   private readonly fetchImpl: typeof fetch;
 

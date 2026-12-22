@@ -3,10 +3,6 @@ import type { PipeTransform } from '@nestjs/common';
 import type { z } from 'zod';
 import { ProblemError } from '../problem/problem-error.js';
 
-/**
- * Validates a body, query or param with a zod schema from contracts:
- * `@Body(new ZodValidationPipe(CreateNoteSchema)) body: CreateNote`.
- */
 export class ZodValidationPipe<T extends z.ZodType> implements PipeTransform<unknown, z.output<T>> {
   constructor(private readonly schema: T) {}
 

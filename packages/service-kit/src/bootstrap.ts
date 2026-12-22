@@ -7,7 +7,6 @@ import { serviceKitMigrations } from './db/kit-migrations.js';
 import { loadMigrations, runMigrations, type Migration } from './db/migrations.js';
 import { createLogger, PinoNestLogger } from './logging/logger.js';
 
-/** Applies the service-kit migrations and then the service's own, in its schema only. */
 export async function migrate(config: ServiceConfig, migrationsDir?: string): Promise<string[]> {
   const logger = createLogger({ service: config.service, level: config.logLevel });
   const db = new PgDatabase({
@@ -31,23 +30,18 @@ export async function migrate(config: ServiceConfig, migrationsDir?: string): Pr
   }
 }
 
-/** Applies Express settings every service shares. Call it on test apps too. */
 export function configureApp(app: INestApplication): void {
   const express = app as NestExpressApplication;
   express.disable('x-powered-by');
-  // Requests reach services from Traefik or other containers; client IPs are not used for auth.
   express.set('trust proxy', false);
   express.enableShutdownHooks();
 }
 
 export interface RunServiceOptions {
   config: ServiceConfig;
-  /** Directory with the service's NNNN_name.sql migrations. */
   migrationsDir?: string;
 }
 
-/** Container entry point: migrate, create the Nest app with JSON logs, listen. */
-/** A module class or `AppModule.register(...)`. */
 export type RootModule = Parameters<typeof NestFactory.create>[0];
 
 export async function runService(

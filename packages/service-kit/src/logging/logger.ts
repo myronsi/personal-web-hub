@@ -4,7 +4,6 @@ import { getRequestContext } from '../context/request-context.js';
 
 export type { Logger };
 
-/** Paths never written to logs. */
 export const REDACTED_PATHS = [
   'req.headers.authorization',
   'req.headers.cookie',
@@ -19,15 +18,9 @@ export const REDACTED_PATHS = [
 export interface CreateLoggerOptions {
   service: string;
   level?: LoggerOptions['level'];
-  /** Defaults to stdout; tests pass a stream to capture lines. */
   destination?: DestinationStream;
 }
 
-/**
- * JSON logger (pino). Every line carries `service`, and inside a request or event
- * handler also `requestId` and `traceId`, so a request can be followed across services
- * with `docker logs ... | grep <requestId>`.
- */
 export function createLogger(options: CreateLoggerOptions): Logger {
   const config: LoggerOptions = {
     level: options.level ?? 'info',
@@ -46,7 +39,6 @@ export function createLogger(options: CreateLoggerOptions): Logger {
   return options.destination ? pino(config, options.destination) : pino(config);
 }
 
-/** Adapts pino to Nest's LoggerService, so framework logs are JSON lines too. */
 export class PinoNestLogger implements LoggerService {
   constructor(private readonly logger: Logger) {}
 
@@ -74,7 +66,6 @@ export class PinoNestLogger implements LoggerService {
     message: unknown,
     optional: unknown[],
   ): void {
-    // Nest passes the context (class name) last; error() may pass a stack before it.
     const context = typeof optional.at(-1) === 'string' ? (optional.at(-1) as string) : undefined;
     const fields: Record<string, unknown> = context ? { context } : {};
     if (level === 'error' && typeof optional[0] === 'string' && optional.length > 1) {

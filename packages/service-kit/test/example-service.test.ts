@@ -164,7 +164,6 @@ describe('example service over HTTP', () => {
       'records:read',
     ]);
     await request(server).get(`/v1/records/${id}`).set(wrongAudience).expect(401);
-    // POST accepts only the user (the default).
     await request(server)
       .post('/v1/records')
       .set(withScope)

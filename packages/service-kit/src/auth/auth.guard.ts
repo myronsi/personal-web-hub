@@ -19,14 +19,6 @@ function header(request: RequestWithPrincipal, name: string): string | undefined
   return Array.isArray(value) ? value[0] : value;
 }
 
-/**
- * Global guard of every service (ADR 031).
- * - `Authorization: Bearer <service JWT>` → an internal call; the token must be signed by a
- *   trusted service and addressed to this one.
- * - otherwise the request must come through Traefik ForwardAuth: `X-Hub-Identity` (signed by
- *   auth) must be valid and match `X-Hub-User-Id` / `X-Hub-Device-Id`.
- * Nothing else (cookies, query, body) is ever trusted for identity.
- */
 @Injectable()
 export class HubAuthGuard implements CanActivate {
   constructor(
@@ -100,7 +92,6 @@ export class HubAuthGuard implements CanActivate {
       return { kind: 'user', userId: claims.sub, ...(claims.did ? { deviceId: claims.did } : {}) };
     } catch (error) {
       if (error instanceof TokenVerificationError) {
-        // The reason stays in the server log; the caller learns only that it failed.
         this.logger.warn({ reason: error.message, path: request.path }, 'credentials rejected');
         throw ProblemError.unauthenticated('Invalid or expired credentials');
       }
