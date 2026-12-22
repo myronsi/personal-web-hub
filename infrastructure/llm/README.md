@@ -7,7 +7,7 @@ OpenAI-compatible API at `http://llm:8080/v1` on the internal `backend` network.
 
 **Weights are never committed** (`*.gguf` and `infrastructure/llm/models/` are in
 `.gitignore`). The model is chosen in phase 2 by measuring speed and extraction quality on
-the VPS (open question in the document). Until then this is a template.
+the VPS (open question in the document). Until then the container has no model to load.
 
 ## Setup on the VPS
 

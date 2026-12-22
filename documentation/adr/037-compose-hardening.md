@@ -8,8 +8,8 @@
   (`tecnativa/docker-socket-proxy`, только чтение контейнеров/сетей/событий); сам сокет у
   Traefik не смонтирован.
 - Сети: `public` (только опубликованный порт Traefik), `edge` (internal, Traefik ↔ сервисы),
-  `backend` (internal, сервисы ↔ Postgres и модель), `socket` (internal, Traefik ↔ прокси),
-  `egress` (выход в интернет только у ai и notifications).
+  `backend` (internal, сервисы ↔ Postgres и модель), `socket` (internal, Traefik ↔ прокси);
+  `egress` (выход в интернет только у ai и notifications) добавляется вместе с этими сервисами.
 - Порт Traefik — `${HUB_BIND_ADDRESS:-127.0.0.1}:${HUB_HTTP_PORT:-8080}`; Postgres и модель
   портов не публикуют. Лимит памяти у каждого контейнера, json-file 3×50 МБ,
   `no-new-privileges`, у сервисов и Traefik `read_only` и `cap_drop: ALL`.

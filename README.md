@@ -41,14 +41,15 @@ App Control блокирует неподписанные программы), �
 ## Запуск инфраструктуры
 
 ```sh
-cp .env.example .env            # заполнить; .env никогда не коммитится
+cp .env.example .env
 docker compose --env-file .env -f infrastructure/compose.yaml --profile core config
 docker compose --env-file .env -f infrastructure/compose.yaml --profile core up -d
 ```
 
-Профиль `core` — Traefik, Postgres + pgvector и локальная модель, `services` — четыре сервиса.
-Порты публикуются только на `HUB_BIND_ADDRESS` (адрес Tailscale или `127.0.0.1`).
-Подробности — в `infrastructure/postgres/README.md` и `infrastructure/llm/README.md`.
+Профиль `core` — Traefik, Postgres + pgvector и локальная модель; в профиль `services` каждый
+сервис добавляется вместе со своим Dockerfile. Порты публикуются только на `HUB_BIND_ADDRESS`
+(адрес Tailscale или `127.0.0.1`). Переменные и конфигурация описаны в
+[infrastructure/README.md](infrastructure/README.md).
 
 ## Безопасность
 

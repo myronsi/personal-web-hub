@@ -1,18 +1,13 @@
-# Traefik static configuration. Routes come from container labels (via the socket proxy)
-# and middlewares from dynamic/*.yml.
 global:
   checkNewVersion: false
   sendAnonymousUsage: false
 
 entryPoints:
   web:
-    # Published as HUB_BIND_ADDRESS:HUB_HTTP_PORT (Tailscale or 127.0.0.1); Tailscale
-    # encrypts the link. TLS with Tailscale certificates can be added on this entry point.
     address: ':8000'
     transport:
       respondingTimeouts:
         readTimeout: 60s
-        # SSE (/v1/notifications/stream, /v1/ai/chat) needs long-lived responses.
         writeTimeout: 0s
         idleTimeout: 180s
     forwardedHeaders:
@@ -40,8 +35,6 @@ log:
   level: INFO
   format: json
 
-# Access log (JSON, to Docker logs): status codes of ForwardAuth refusals feed security
-# signals. Headers are dropped so tokens and cookies never reach the log.
 accessLog:
   format: json
   fields:

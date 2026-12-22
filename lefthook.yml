@@ -1,6 +1,3 @@
-# Local git hooks (opt-in): run `pnpm hooks:install` once in your clone.
-# Requires the gitleaks binary on PATH: https://github.com/gitleaks/gitleaks/releases
-# (the hook refuses the commit if gitleaks is missing, rather than skipping the scan).
 pre-commit:
   commands:
     gitleaks:

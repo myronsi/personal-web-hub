@@ -1,8 +1,5 @@
-# Middlewares shared by all routers (referenced as <name>@file in container labels).
 http:
   middlewares:
-    # Clients must never be able to set identity headers themselves. ForwardAuth replaces
-    # them anyway (authResponseHeaders); this is defence in depth.
     hub-strip-identity:
       headers:
         customRequestHeaders:
@@ -10,9 +7,6 @@ http:
           X-Hub-Device-Id: ''
           X-Hub-Identity: ''
 
-    # Every external request is checked by auth. On 2xx Traefik copies these headers from
-    # the auth response to the forwarded request (FORWARD_AUTH_RESPONSE_HEADERS in
-    # packages/contracts); otherwise the auth response goes back to the client.
     hub-forward-auth:
       forwardAuth:
         address: http://auth:3000/v1/auth/verify
@@ -27,14 +21,12 @@ http:
           - X-Hub-Device-Id
           - X-Hub-Identity
 
-    # General limit per client address (the Tailscale address of the device).
     hub-rate-limit:
       rateLimit:
         average: 50
         period: 1s
         burst: 100
 
-    # Sign-in and pairing: a few attempts per minute; auth also locks after 5 failures in 15 min.
     hub-auth-rate-limit:
       rateLimit:
         average: 10
@@ -54,7 +46,6 @@ http:
           X-Powered-By: ''
           Server: ''
 
-    # Protected routes.
     hub-secure:
       chain:
         middlewares:
@@ -63,7 +54,6 @@ http:
           - hub-security-headers
           - hub-forward-auth
 
-    # Routes that must work before sign-in (auth login and pairing only).
     hub-public:
       chain:
         middlewares:

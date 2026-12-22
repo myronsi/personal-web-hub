@@ -1,4 +1,3 @@
-# gitleaks configuration: the default rules plus a few paths that only hold hashes.
 title = "personal-web-hub"
 
 [extend]

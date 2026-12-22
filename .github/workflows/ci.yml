@@ -5,7 +5,6 @@ on:
     branches: [main]
   pull_request:
 
-# Nothing by default; each job asks only for what it needs.
 permissions: {}
 
 concurrency:
@@ -24,11 +23,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0 # turbo --affected compares with the base branch
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+          fetch-depth: 0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
       - name: Enable pnpm (version from packageManager)
@@ -37,7 +36,6 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Format
         run: pnpm format:check
-      # On pull requests Turborepo runs tasks only for changed packages and their dependents.
       - name: Lint
         run: pnpm lint ${{ github.event_name == 'pull_request' && '--affected' || '' }}
       - name: Typecheck
@@ -46,20 +44,18 @@ jobs:
         run: pnpm test ${{ github.event_name == 'pull_request' && '--affected' || '' }}
 
   integration:
-    name: integration tests (Postgres in Docker)
+    name: integration tests (Postgres in Docker, non-blocking until first green run)
     needs: check
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    # Not yet run green on CI (written without a local Docker daemon): reported but not
-    # blocking until the first successful run, then remove this line.
     continue-on-error: true
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
       - run: corepack enable
@@ -74,12 +70,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          fetch-depth: 0 # scan the whole history
-      # Official release binary, pinned and checked against its published SHA-256.
-      - name: Install gitleaks
+          fetch-depth: 0
+      - name: Install gitleaks release binary verified by SHA-256
         env:
           GITLEAKS_VERSION: 8.30.1
           GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
@@ -89,6 +84,5 @@ jobs:
           echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum --check --strict
           tar -xzf gitleaks.tar.gz gitleaks
           rm gitleaks.tar.gz
-      - name: Scan
-        # --redact keeps any finding out of the public log.
+      - name: Scan history with redacted output
         run: ./gitleaks git --config .gitleaks.toml --redact --no-banner --exit-code 1 .
