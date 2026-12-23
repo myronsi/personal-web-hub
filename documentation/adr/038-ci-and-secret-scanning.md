@@ -14,9 +14,13 @@
   запуском, `--redact` скрывает находки в публичном логе; конфиг `.gitleaks.toml` расширяет
   стандартные правила. Наш конфиг исключает только `LICENSE` и строки lockfile вида
   `resolution: {integrity: sha512-…}` (`regexTarget = "line"`), а не весь `pnpm-lock.yaml`.
-  **Ограничение:** встроенный конфиг gitleaks 8.30.1 (`useDefault = true`) сам исключает
-  `pnpm-lock.yaml` по пути: токен в lockfile не находится, а та же строка в файле с другим
-  именем находится (проверено 2026-12-23). Как сканировать lockfile, решает COO.
+- Встроенный конфиг gitleaks 8.30.1 (`useDefault = true`, его оставляем) сам исключает
+  `pnpm-lock.yaml` по пути. Поэтому отдельный шаг CI копирует lockfile во временный каталог
+  под именем `lockfile-copy.yaml` и сканирует его `gitleaks dir` с нашим конфигом; то же
+  делает pre-commit-хук `gitleaks-lockfile`, когда lockfile в коммите. Проверка
+  2026-12-23: строка `resolution: {tarball: https://registry.example.test/pkg.tgz?token=ghp_…}`,
+  дописанная в копию lockfile, находится (`github-pat`, exit 1); чистый lockfile проходит
+  (exit 0); тот же файл с токеном под именем `pnpm-lock.yaml` gitleaks пропускает.
 - Локально — pre-commit-хук **lefthook** (`lefthook.yml`), включается вручную:
   `pnpm hooks:install`. Без установленного gitleaks хук отказывает в коммите, а не пропускает
   проверку. Build-скрипт lefthook запрещён (`allowBuilds`), хук сам не ставится.

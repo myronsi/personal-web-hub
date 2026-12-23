@@ -86,3 +86,8 @@ jobs:
           rm gitleaks.tar.gz
       - name: Scan history with redacted output
         run: ./gitleaks git --config .gitleaks.toml --redact --no-banner --exit-code 1 .
+      - name: Scan the lockfile under another name
+        run: |
+          scan_dir="$(mktemp -d)"
+          cp pnpm-lock.yaml "$scan_dir/lockfile-copy.yaml"
+          ./gitleaks dir --config .gitleaks.toml --redact --no-banner --exit-code 1 "$scan_dir"

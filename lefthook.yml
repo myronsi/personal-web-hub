@@ -5,3 +5,10 @@ pre-commit:
         command -v gitleaks >/dev/null 2>&1
         || { echo "gitleaks is not installed; install it or the commit is not scanned for secrets" >&2; exit 1; }
         && gitleaks git --pre-commit --staged --redact --no-banner --config .gitleaks.toml
+    gitleaks-lockfile:
+      glob: pnpm-lock.yaml
+      run: >-
+        scan_dir="$(mktemp -d)"
+        && git show :pnpm-lock.yaml > "$scan_dir/lockfile-copy.yaml"
+        && gitleaks dir --redact --no-banner --exit-code 1 --config .gitleaks.toml "$scan_dir";
+        status=$?; rm -rf "$scan_dir"; exit $status
