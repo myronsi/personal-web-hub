@@ -16,6 +16,8 @@ entryPoints:
       aliasHeadersStrategy: delete
   ping:
     address: ':8082'
+    http:
+      aliasHeadersStrategy: delete
 
 ping:
   entryPoint: ping
