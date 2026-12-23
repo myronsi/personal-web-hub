@@ -1,6 +1,6 @@
 # ADR 037 — Конфигурация Docker Compose
 
-Статус: принято · 2026-12-22 · уточняет ADR 004 и раздел «Развёртывание»
+Статус: принято · 2026-12-22 · дополнено 2026-12-23 по ревью M0 · уточняет ADR 004 и раздел «Развёртывание»
 
 ## Решение
 
@@ -15,8 +15,11 @@
   `no-new-privileges`, у сервисов и Traefik `read_only` и `cap_drop: ALL`.
 - Образы: `traefik:v3.8.3`, `pgvector/pgvector:0.8.7-pg18-trixie` (том на
   `/var/lib/postgresql`, как требуют образы Postgres 18). Локальная модель — сервер
-  **llama.cpp** (OpenAI-совместимый API), образ задаётся `LLAMA_CPP_IMAGE`, закрепить по
-  digest при выборе модели в фазе 2.
+  **llama.cpp** (OpenAI-совместимый API), образ задаётся `LLAMA_CPP_IMAGE`.
+- Пока образы закреплены тегом. **При первом развёртывании все образы закрепляются по digest**
+  (`image: traefik:v3.8.3@sha256:…`), digest берётся из `docker compose pull` на сервере и
+  записывается в compose одним коммитом; обновление образа — смена тега и digest вместе.
+  Плавающий тег `llama.cpp:server` заменяется конкретной сборкой там же.
 - Переменные окружения — из корневого `.env`: `docker compose --env-file .env -f
 infrastructure/compose.yaml …`. В compose нет `${VAR:?}`, чтобы `config` проходил без
   `.env`; пустые пароли отвергают сам Postgres и init-скрипт.

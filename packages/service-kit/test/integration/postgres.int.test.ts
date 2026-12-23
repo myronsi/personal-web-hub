@@ -1,14 +1,8 @@
-/* eslint-disable no-console -- explains why the suite is skipped */
 import { fileURLToPath } from 'node:url';
-import {
-  GenericContainer,
-  getContainerRuntimeClient,
-  Wait,
-  type StartedTestContainer,
-} from 'testcontainers';
+import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
 import pg from 'pg';
 import { pino } from 'pino';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
 import {
   EventConsumer,
   Outbox,
@@ -33,21 +27,7 @@ const SYNTHETIC_TEST_PASSWORDS = {
   NOTIFICATIONS_DB_PASSWORD: 'notifications-test-only',
 };
 
-async function dockerAvailable(): Promise<boolean> {
-  try {
-    await getContainerRuntimeClient();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-const docker = await dockerAvailable();
-if (!docker) {
-  console.warn(
-    '[test:integration] No Docker daemon found: Postgres integration tests are skipped.',
-  );
-}
+const docker = inject('dockerAvailable');
 
 const silent = pino({ level: 'silent' });
 

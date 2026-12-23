@@ -35,13 +35,16 @@ describe('toProblem', () => {
     });
   });
 
-  it('turns zod errors into validation problems with pointers', () => {
-    const result = z.object({ title: z.string() }).safeParse({});
+  it('hides internal zod errors as 500: only ZodValidationPipe answers 400', () => {
+    const result = z.object({ recordId: z.string() }).safeParse({});
     expect(result.success).toBe(false);
     if (!result.success) {
-      expect(toProblem(result.error).problem).toMatchObject({
-        status: 400,
-        errors: [{ pointer: '/title' }],
+      const { problem, unexpected } = toProblem(result.error);
+      expect(unexpected).toBe(true);
+      expect(problem).toEqual({
+        type: 'urn:hub:problem:internal',
+        title: 'Internal Server Error',
+        status: 500,
       });
     }
   });

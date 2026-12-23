@@ -16,6 +16,7 @@ export default defineConfig({
   },
   test: {
     include: ['test/integration/**/*.int.test.ts'],
+    globalSetup: ['test/integration/docker.global-setup.ts'],
     setupFiles: ['reflect-metadata'],
     testTimeout: 120_000,
     hookTimeout: 180_000,

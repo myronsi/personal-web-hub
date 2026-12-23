@@ -1,10 +1,4 @@
-import {
-  fieldErrorsFromZod,
-  PROBLEM_CONTENT_TYPE,
-  PROBLEM_TYPES,
-  problem,
-  type ProblemDetails,
-} from '@hub/contracts';
+import { PROBLEM_CONTENT_TYPE, PROBLEM_TYPES, problem, type ProblemDetails } from '@hub/contracts';
 import {
   Catch,
   HttpException,
@@ -13,7 +7,6 @@ import {
   type ExceptionFilter,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { ZodError } from 'zod';
 import { getRequestContext } from '../context/request-context.js';
 import type { Logger } from '../logging/logger.js';
 import { LOGGER } from '../nest/tokens.js';
@@ -31,16 +24,6 @@ const STATUS_TYPES: Record<number, string> = {
 export function toProblem(error: unknown): { problem: ProblemDetails; unexpected: boolean } {
   if (error instanceof ProblemError) {
     return { problem: { ...error.problem }, unexpected: false };
-  }
-  if (error instanceof ZodError) {
-    return {
-      problem: problem(400, {
-        type: PROBLEM_TYPES.validation,
-        detail: 'The request is not valid',
-        errors: fieldErrorsFromZod(error),
-      }),
-      unexpected: false,
-    };
   }
   if (error instanceof HttpException) {
     const status = error.getStatus();

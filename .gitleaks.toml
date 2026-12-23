@@ -4,8 +4,11 @@ title = "personal-web-hub"
 useDefault = true
 
 [allowlist]
-description = "Lockfile integrity hashes and the license text"
+description = "Lockfile integrity hashes, line by line, and the license text"
+regexTarget = "line"
+regexes = [
+  '''^    resolution: \{integrity: sha512-[A-Za-z0-9+/]{86}==\}$''',
+]
 paths = [
-  '''^pnpm-lock\.yaml$''',
   '''^LICENSE$''',
 ]

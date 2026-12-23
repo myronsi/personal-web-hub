@@ -86,7 +86,9 @@ an Ed25519 pair.
 
 - `ZodValidationPipe(schema)` validates a body, query or param:
   `@Body(new ZodValidationPipe(CreateNoteSchema)) body: CreateNote`; failures become 400 with
-  field errors.
+  field errors. This is the only source of 400 from zod: any other `ZodError` that reaches the
+  filter (an invalid event in `Outbox.enqueue`, a bad response) is a bug and answers 500 without
+  details.
 - `ProblemError(status, { type?, title?, detail?, … })` can be thrown anywhere; the filter
   answers with that problem document. `toProblem` converts any thrown value; unknown errors
   never leak their message or stack, the response carries the `requestId`.
@@ -94,10 +96,17 @@ an Ed25519 pair.
   and continues or starts a W3C `traceparent`, echoes the request id in the response and runs
   the request inside an `AsyncLocalStorage` context. `getRequestContext()`,
   `propagationHeaders()` for outgoing calls.
-- `ServiceClient({ target, baseUrl, issuer, fetch?, timeoutMs? })` — internal calls over the
-  Docker network: `request<T>(method, path, { body?, scopes?, actingUserId?, signal? })` adds a
-  fresh service token (audience = `target`), `x-request-id` and `traceparent`, parses JSON and
-  turns problem responses into `ServiceCallError`. Default timeout 10 s.
+- `ServiceClient({ target, baseUrl, issuer, fetch?, timeoutMs?, retries?, retryBaseMs? })` —
+  internal calls over the Docker network: `request<T>(method, path, { body?, scopes?,
+actingUserId?, signal?, idempotencyKey? })` and `get`, `post`, `put`, `delete` add a fresh
+  service token (audience = `target`), `x-request-id` and `traceparent`, parse JSON and turn
+  problem responses into `ServiceCallError`. The path must stay on `baseUrl`: `//host/…`, a
+  backslash or another origin throws before any token is made, and redirects are refused.
+  Default timeout 10 s for the whole call including retries.
+- Retries: GET, HEAD, OPTIONS, PUT and DELETE, and any request with `idempotencyKey` (sent as
+  `Idempotency-Key`), are retried `retries` times (default 2) after a network error or 502,
+  503, 504, with backoff 100 ms, 200 ms … ±50 % jitter. A POST without a key, a 4xx and a 500
+  are never retried.
 - `GET /healthz` answers a `HealthReport` from `@hub/contracts`: `status` `ok`, `degraded` or
   `fail`, `service`, `version`, `checkedAt`, per-check results, and the counts `outbox`
   (`pending`, `oldestPendingAgeSeconds`) and `queue` (`queued`, `oldestQueuedAgeSeconds`). HTTP
