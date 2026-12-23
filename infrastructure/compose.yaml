@@ -29,8 +29,9 @@ services:
     networks: [public, edge, socket]
     depends_on: [socket-proxy]
     read_only: true
+    tmpfs: ['/tmp:size=64m']
     cap_drop: [ALL]
-    mem_limit: 128m
+    mem_limit: 192m
     healthcheck:
       test: ['CMD', 'traefik', 'healthcheck', '--configFile=/etc/traefik/traefik.yml']
       interval: 30s

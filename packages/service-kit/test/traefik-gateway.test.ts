@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   expandChain,
   forwardThroughChain,
+  loadComposeService,
   loadTraefikMiddlewares,
   renderTraefikTemplate,
 } from './support/traefik-gateway.js';
@@ -79,10 +80,21 @@ describe('Traefik chains in middlewares.yml', () => {
     }
   });
 
-  it('limits request bodies everywhere except the streaming chain', () => {
-    expect(expandChain(middlewares, 'hub-secure')).toContain('hub-body-limit');
+  it('limits request bodies only after ForwardAuth on secure routes, never on streams', () => {
+    const secure = expandChain(middlewares, 'hub-secure');
+    expect(secure.slice(-3)).toEqual([
+      'hub-forward-auth',
+      'hub-body-limit',
+      'hub-strip-credentials',
+    ]);
     expect(expandChain(middlewares, 'hub-public')).toContain('hub-body-limit');
     expect(expandChain(middlewares, 'hub-secure-stream')).not.toContain('hub-body-limit');
+  });
+
+  it('gives the read-only Traefik container a writable /tmp for bodies over 1 MiB', () => {
+    const traefik = loadComposeService('traefik');
+    expect(traefik?.read_only).toBe(true);
+    expect(traefik?.tmpfs).toContain('/tmp:size=64m');
   });
 
   it('renders an empty origin list without a wildcard', () => {

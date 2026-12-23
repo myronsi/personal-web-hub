@@ -13,6 +13,15 @@
 - Порт Traefik — `${HUB_BIND_ADDRESS:-127.0.0.1}:${HUB_HTTP_PORT:-8080}`; Postgres и модель
   портов не публикуют. Лимит памяти у каждого контейнера, json-file 3×50 МБ,
   `no-new-privileges`, у сервисов и Traefik `read_only` и `cap_drop: ALL`.
+- **Буферизация тел в Traefik.** Middleware `hub-body-limit` (`buffering`, до 10 МиБ)
+  держит в памяти тело запроса и ответа до 1 МиБ, а большее пишет во временный файл в
+  `/tmp`. Файловая система Traefik только для чтения, поэтому у него `tmpfs: /tmp:size=64m`
+  (несколько одновременных тел по 10 МиБ). tmpfs занимает память контейнера, поэтому лимит
+  памяти Traefik поднят со 128 до 192 МиБ. В `hub-secure` буферизация стоит **после**
+  ForwardAuth (`… → hub-forward-auth → hub-body-limit → hub-strip-credentials`): тело
+  буферизуется только после проверки токена. В `hub-secure-stream` буферизации нет (SSE). В
+  `hub-public` ForwardAuth нет, буферизация остаётся до ответа сервиса, `/tmp` нужен и ей.
+  Ревью M0, В-н1; на настоящем Traefik с ответом больше 1 МиБ проверяет Tester.
 - Образы: `traefik:v3.8.3`, `pgvector/pgvector:0.8.7-pg18-trixie` (том на
   `/var/lib/postgresql`, как требуют образы Postgres 18). Локальная модель — сервер
   **llama.cpp** (OpenAI-совместимый API), образ задаётся `LLAMA_CPP_IMAGE`.

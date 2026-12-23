@@ -2,6 +2,23 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 
+export const COMPOSE_FILE = fileURLToPath(
+  new URL('../../../../infrastructure/compose.yaml', import.meta.url),
+);
+
+export interface ComposeService {
+  read_only?: boolean;
+  tmpfs?: string[];
+  mem_limit?: string;
+}
+
+export function loadComposeService(name: string): ComposeService | undefined {
+  const document = parse(readFileSync(COMPOSE_FILE, 'utf8'), { merge: true }) as {
+    services?: Record<string, ComposeService>;
+  };
+  return document.services?.[name];
+}
+
 export const MIDDLEWARES_FILE = fileURLToPath(
   new URL('../../../../infrastructure/traefik/dynamic/middlewares.yml', import.meta.url),
 );

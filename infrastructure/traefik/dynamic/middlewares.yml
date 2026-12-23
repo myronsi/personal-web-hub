@@ -70,8 +70,8 @@ http:
           - hub-rate-limit
           - hub-cors
           - hub-security-headers
-          - hub-body-limit
           - hub-forward-auth
+          - hub-body-limit
           - hub-strip-credentials
 
     hub-secure-stream:
