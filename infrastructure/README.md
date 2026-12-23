@@ -48,7 +48,8 @@ passwords are refused by Postgres and by the init script instead.
   - entry point `web` on `:8000`; `writeTimeout: 0s` because SSE streams
     (`/v1/notifications/stream`, `/v1/ai/chat`) hold the response open. Plain HTTP inside
     Tailscale for now; TLS with Tailscale certificates and a `websecure` entry point come in
-    M3, before the Android app (ADR 039);
+    M3, before the Android app (ADR 039); `aliasHeadersStrategy: delete` drops header aliases
+    such as `X_Hub_User_Id` before any middleware runs (ADR 031);
   - entry point `ping` on `:8082` for the container health check;
   - routes come from container labels through `socket-proxy`, middlewares from `dynamic/`;
   - JSON access log with only time, duration, router, service, method, protocol and status

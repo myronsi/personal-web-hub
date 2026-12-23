@@ -8,8 +8,7 @@
   без `pull_request_target`, `persist-credentials: false`, действия закреплены по SHA
   (`actions/checkout` v7.0.1, `actions/setup-node` v7.2.0). pnpm — через corepack.
 - Задачи: format, lint, typecheck, test (на PR — `turbo --affected`), интеграционные тесты
-  (на каждом PR, без Docker в CI — ошибка; `continue-on-error` до первого зелёного прогона в
-  CI, ADR 036), gitleaks. Шаги не печатают окружение и ответы сервисов.
+  (на каждом PR и блокируют слияние; без Docker в CI — ошибка, ADR 036), gitleaks. Шаги не печатают окружение и ответы сервисов.
 - **gitleaks** — официальный бинарник v8.30.1 с GitHub Releases, SHA-256 сверяется перед
   запуском, `--redact` скрывает находки в публичном логе; конфиг `.gitleaks.toml` расширяет
   стандартные правила. Наш конфиг исключает только `LICENSE` и строки lockfile вида
@@ -21,6 +20,11 @@
   2026-12-23: строка `resolution: {tarball: https://registry.example.test/pkg.tgz?token=ghp_…}`,
   дописанная в копию lockfile, находится (`github-pat`, exit 1); чистый lockfile проходит
   (exit 0); тот же файл с токеном под именем `pnpm-lock.yaml` gitleaks пропускает.
+- Копия проверяет только lockfile на голове. Историю lockfile в PR сканирует ещё один шаг:
+  `git log -p "<base>..HEAD" -- pnpm-lock.yaml | gitleaks stdin` (у `stdin` нет фильтра по
+  имени файла; без PR база — `HEAD~1`). Проверка 2026-12-23: токен, добавленный в lockfile
+  одним коммитом и убранный следующим, находится (exit 1), а шаг с копией его не видит; на
+  истории ветки — exit 0.
 - Локально — pre-commit-хук **lefthook** (`lefthook.yml`), включается вручную:
   `pnpm hooks:install`. Без установленного gitleaks хук отказывает в коммите, а не пропускает
   проверку. Build-скрипт lefthook запрещён (`allowBuilds`), хук сам не ставится.

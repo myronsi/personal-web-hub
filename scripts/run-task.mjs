@@ -1,17 +1,13 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { turboStartupFailure } from './turbo-startup.mjs';
 
 const [task, ...extra] = process.argv.slice(2);
 if (!task) {
   process.stderr.write('usage: node scripts/run-task.mjs <task> [turbo args]\n');
   process.exit(2);
 }
-
-const TURBO_STARTUP_FAILURES = [
-  /Unable to find package manager binary/,
-  /spawn(?:Sync)? \S*turbo(?:\.exe)?\S* (?:EPERM|EACCES|UNKNOWN)\b/,
-];
 
 const startupSpawnCodes = new Set(['EPERM', 'EACCES', 'UNKNOWN']);
 const require = createRequire(import.meta.url);
@@ -43,9 +39,8 @@ function runTurbo() {
         resolve({ status: 0 });
         return;
       }
-      const text = output.join('');
-      const failure = TURBO_STARTUP_FAILURES.find((pattern) => pattern.test(text));
-      resolve(failure ? { startupFailure: text.match(failure)[0] } : { status: status ?? 1 });
+      const failure = turboStartupFailure(output.join(''));
+      resolve(failure ? { startupFailure: failure } : { status: status ?? 1 });
     });
   });
 }

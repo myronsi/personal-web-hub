@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   expandChain,
   forwardThroughChain,
+  loadAliasHeadersStrategy,
   loadComposeService,
   loadTraefikMiddlewares,
   renderTraefikTemplate,
@@ -89,6 +90,23 @@ describe('Traefik chains in middlewares.yml', () => {
     ]);
     expect(expandChain(middlewares, 'hub-public')).toContain('hub-body-limit');
     expect(expandChain(middlewares, 'hub-secure-stream')).not.toContain('hub-body-limit');
+  });
+
+  it('drops header aliases such as X_Hub_User_Id at the web entry point', async () => {
+    expect(loadAliasHeadersStrategy('web')).toBe('delete');
+    const aliased = { X_Hub_User_Id: 'someone-else', X_Hub_Identity: 'forged' };
+    for (const chain of ['hub-secure', 'hub-secure-stream', 'hub-public']) {
+      const forwarded = await forwardThroughChain(middlewares, chain, aliased, verifiedIdentity);
+      expect(Object.keys(forwarded ?? {}).filter((key) => key.includes('_'))).toEqual([]);
+    }
+    const kept = await forwardThroughChain(
+      middlewares,
+      'hub-public',
+      aliased,
+      verifiedIdentity,
+      'keep',
+    );
+    expect(kept).toHaveProperty('x_hub_user_id', 'someone-else');
   });
 
   it('gives the read-only Traefik container a writable /tmp for bodies over 1 MiB', () => {

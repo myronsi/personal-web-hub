@@ -12,6 +12,8 @@ entryPoints:
         idleTimeout: 180s
     forwardedHeaders:
       insecure: false
+    http:
+      aliasHeadersStrategy: delete
   ping:
     address: ':8082'
 

@@ -19,6 +19,24 @@ export function loadComposeService(name: string): ComposeService | undefined {
   return document.services?.[name];
 }
 
+export const STATIC_CONFIG_FILE = fileURLToPath(
+  new URL('../../../../infrastructure/traefik/traefik.yml', import.meta.url),
+);
+
+export type AliasHeadersStrategy = 'keep' | 'delete' | 'reject';
+
+export function loadAliasHeadersStrategy(entryPoint = 'web'): AliasHeadersStrategy {
+  const document = parse(readFileSync(STATIC_CONFIG_FILE, 'utf8')) as {
+    global?: { aliasHeadersStrategy?: AliasHeadersStrategy };
+    entryPoints?: Record<string, { http?: { aliasHeadersStrategy?: AliasHeadersStrategy } }>;
+  };
+  return (
+    document.entryPoints?.[entryPoint]?.http?.aliasHeadersStrategy ??
+    document.global?.aliasHeadersStrategy ??
+    'keep'
+  );
+}
+
 export const MIDDLEWARES_FILE = fileURLToPath(
   new URL('../../../../infrastructure/traefik/dynamic/middlewares.yml', import.meta.url),
 );
@@ -79,8 +97,18 @@ export async function forwardThroughChain(
   chain: string,
   clientHeaders: Record<string, string>,
   authServer: ForwardAuthServer,
+  aliasHeadersStrategy: AliasHeadersStrategy = loadAliasHeadersStrategy(),
 ): Promise<Record<string, string> | undefined> {
   const headers = lowerCaseKeys(clientHeaders);
+  const aliases = [...headers.keys()].filter((key) => key.includes('_'));
+  if (aliases.length > 0 && aliasHeadersStrategy === 'reject') {
+    return undefined;
+  }
+  if (aliasHeadersStrategy === 'delete') {
+    for (const key of aliases) {
+      headers.delete(key);
+    }
+  }
   for (const name of expandChain(middlewares, chain)) {
     const middleware = middlewares[name]!;
     for (const [key, value] of Object.entries(middleware.headers?.customRequestHeaders ?? {})) {
