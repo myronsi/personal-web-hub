@@ -24,10 +24,10 @@ Not covered: files that tools generate and nobody edits by hand (lockfiles, gene
 
 ## Allowed exceptions
 
-Only text that a tool reads and acts on, with no prose added:
+Only text that a tool reads and acts on, with no prose beyond the short reason after `--` that a directive takes:
 
 - shebang lines (`#!/usr/bin/env node`);
-- compiler and linter directives: `// @ts-expect-error`, `// eslint-disable-next-line <rule> -- <short reason>` (ESLint requires the reason after `--`), `// prettier-ignore`, `/// <reference types="..." />`, `#[allow(...)]` attributes in Rust;
+- compiler and linter directives: `// @ts-expect-error -- <reason>` (`@typescript-eslint/ban-ts-comment` in `strictTypeChecked` requires a description of 10 or more characters), `// eslint-disable-next-line <rule> -- <short reason>` and `/* eslint-disable <rule> -- <short reason> */` (always give the reason), `// @ts-check`, `// prettier-ignore`, `/// <reference types="..." />`, `#[allow(...)]` attributes in Rust;
 - markers required by a tool's syntax, such as `# syntax=docker/dockerfile:1`.
 
 Attributes and annotations are code, not comments, and stay (for example Rust's `#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]`).
