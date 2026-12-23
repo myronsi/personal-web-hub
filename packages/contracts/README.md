@@ -32,12 +32,56 @@ subject)`: `*` matches exactly one segment.
   discriminated union `HubEvent`; `parseEnvelope(raw)` validates only the envelope, for events
   this build does not know.
 - v1 events: `auth.login.succeeded`, `auth.login.failed` (`userId` absent when the attempt
-  could not be tied to the user), `auth.device.registered`, `records.record.created|updated|
+  could not be tied to the user; methods include `pairing_code`), `auth.device.registered`,
+  `auth.device.revoked`, `records.record.created|updated|
 deleted`, `records.link.changed`, `ai.memory.updated` (`supersedes`: facts are replaced, not
   deleted silently), `ai.action.executed`, `ai.digest.ready`,
   `notifications.notification.delivered`, `notifications.reminder.fired`. The document calls
   the last two `notification.delivered` and `reminder.fired`; here they follow the subject
   rule with the service prefix (ADR 030).
+
+- The envelope's `source` must be the service named by the first segment of `type`:
+  `envelopeSchemaFor` pins it, so `parseEvent` refuses an event that one service queued in the
+  name of another (threat model in ADR 032).
+
+## Subscriptions (ADR 032)
+
+`EVENT_SUBSCRIPTIONS` is the static map consumer → subject filters. Every service applies the
+whole map when its bus starts, so a queue exists for every consumer before the first event is
+published, even if that consumer has never run.
+
+| Consumer        | Filters                                                                                                                                                                        |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `auth`          | none                                                                                                                                                                           |
+| `records`       | `*.*.deleted`, `ai.memory.updated` (links to deleted objects and facts become broken)                                                                                          |
+| `ai`            | `records.record.*`                                                                                                                                                             |
+| `notifications` | `records.record.*`, `records.link.changed`, `ai.digest.ready`, `ai.action.executed`, `ai.memory.updated`, `auth.login.failed`, `auth.device.registered`, `auth.device.revoked` |
+
+`eventTypesMatching(filter)` expands a filter over the known events,
+`subscribedEventTypes(consumer)` gives the event types of one consumer without its own events,
+`allEventSubscriptions()` every pair. A new subscription is a change of this map, agreed with
+the COO.
+
+## Data classes and scopes
+
+- `DataClassSchema`: `ordinary`, `personal`, `finance`, `health`. It decides what may reach logs,
+  push messages and cloud models.
+- `SCOPES`: known service-token scopes, `records:read|write|delete`, the AI tool scopes
+  `records:tool.create_record|update_record|delete_record|create_link|undo` and
+  `notifications:write`. `KNOWN_SCOPES` lists them all.
+
+## Health
+
+`HealthReportSchema` is the body of `GET /healthz` of every service: `status` (`ok`, `degraded`,
+`fail`), `service`, `version`, `checkedAt`, `checks` (name → status), and the category B signals
+`outbox: { pending, oldestPendingAgeSeconds }` and `queue: { queued, oldestQueuedAgeSeconds }`.
+`healthHttpStatus(status)`: 503 for `fail`, otherwise 200.
+
+## REST schemas
+
+`src/api/<service>/` (`@hub/contracts/api/auth`, `…/ai`, `…/records`, `…/notifications`) holds
+the request and response schemas of each service. The folders start empty; the lane that builds
+an endpoint adds its schemas there.
 
 ## HTTP
 
@@ -47,7 +91,8 @@ deleted`, `records.link.changed`, `ai.memory.updated` (`supersedes`: facts are r
   and `PATHS.healthz` (`/healthz`, unversioned, not routed through Traefik).
 - `SERVICE_ROUTE_PREFIXES` — public path prefixes Traefik routes to each service.
 - `HEADERS` (lowercase, as Node exposes them): `x-request-id`, `traceparent`, `authorization`,
-  `x-hub-user-id`, `x-hub-device-id`, `x-hub-identity`. The last three are set by Traefik from
+  `x-hub-user-id`, `x-hub-device-id`, `x-hub-identity`, `idempotency-key`
+  (`IDEMPOTENCY_KEY_PATTERN`: 8–128 characters of `[A-Za-z0-9._:-]`). The last three are set by Traefik from
   the ForwardAuth response (`FORWARD_AUTH_RESPONSE_HEADERS`); `x-hub-identity` is the signed
   assertion that proves the other two came through ForwardAuth.
 - `REQUEST_ID_PATTERN` — accepted incoming request ids; anything else is replaced.

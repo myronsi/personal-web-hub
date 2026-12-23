@@ -22,6 +22,7 @@ describe('event registry', () => {
         'ai.digest.ready',
         'ai.memory.updated',
         'auth.device.registered',
+        'auth.device.revoked',
         'auth.login.failed',
         'auth.login.succeeded',
         'notifications.notification.delivered',

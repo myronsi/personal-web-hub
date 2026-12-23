@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ServiceNameSchema } from './services.js';
-import { SubjectSchema } from './subject.js';
+import { parseSubject, SubjectSchema } from './subject.js';
 import { TRACEPARENT_PATTERN } from './trace.js';
 
 export const TraceparentSchema = z
@@ -38,6 +38,7 @@ export function envelopeSchemaFor<
   return EventEnvelopeSchema.extend({
     type: z.literal(type),
     version: z.literal(version),
+    source: z.literal(parseSubject(type).service),
     data,
   });
 }
