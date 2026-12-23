@@ -12,9 +12,11 @@
   CI, ADR 036), gitleaks. Шаги не печатают окружение и ответы сервисов.
 - **gitleaks** — официальный бинарник v8.30.1 с GitHub Releases, SHA-256 сверяется перед
   запуском, `--redact` скрывает находки в публичном логе; конфиг `.gitleaks.toml` расширяет
-  стандартные правила. Из исключений — только `LICENSE` и строки lockfile вида
-  `resolution: {integrity: sha512-…}` (`regexTarget = "line"`): остальной `pnpm-lock.yaml`
-  сканируется, URL реестра с токеном в нём будет найден.
+  стандартные правила. Наш конфиг исключает только `LICENSE` и строки lockfile вида
+  `resolution: {integrity: sha512-…}` (`regexTarget = "line"`), а не весь `pnpm-lock.yaml`.
+  **Ограничение:** встроенный конфиг gitleaks 8.30.1 (`useDefault = true`) сам исключает
+  `pnpm-lock.yaml` по пути: токен в lockfile не находится, а та же строка в файле с другим
+  именем находится (проверено 2026-12-23). Как сканировать lockfile, решает COO.
 - Локально — pre-commit-хук **lefthook** (`lefthook.yml`), включается вручную:
   `pnpm hooks:install`. Без установленного gitleaks хук отказывает в коммите, а не пропускает
   проверку. Build-скрипт lefthook запрещён (`allowBuilds`), хук сам не ставится.
