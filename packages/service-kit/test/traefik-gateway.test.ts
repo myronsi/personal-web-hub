@@ -4,6 +4,7 @@ import {
   forwardThroughChain,
   loadAliasHeadersStrategy,
   loadComposeService,
+  loadEntryPointNames,
   loadTraefikMiddlewares,
   renderTraefikTemplate,
 } from './support/traefik-gateway.js';
@@ -92,12 +93,23 @@ describe('Traefik chains in middlewares.yml', () => {
     expect(expandChain(middlewares, 'hub-secure-stream')).not.toContain('hub-body-limit');
   });
 
-  it('drops header aliases such as X_Hub_User_Id at the web entry point', async () => {
-    expect(loadAliasHeadersStrategy('web')).toBe('delete');
-    const aliased = { X_Hub_User_Id: 'someone-else', X_Hub_Identity: 'forged' };
+  it('drops header aliases at every entry point', () => {
+    const entryPoints = loadEntryPointNames();
+    expect(entryPoints).toContain('web');
+    for (const entryPoint of entryPoints) {
+      expect(loadAliasHeadersStrategy(entryPoint), entryPoint).toBe('delete');
+    }
+  });
+
+  it('removes every header name outside letters, digits and hyphens', async () => {
+    const aliased = {
+      X_Hub_User_Id: 'someone-else',
+      'X.Hub.User.Id': 'someone-else',
+      X_Hub_Identity: 'forged',
+    };
     for (const chain of ['hub-secure', 'hub-secure-stream', 'hub-public']) {
       const forwarded = await forwardThroughChain(middlewares, chain, aliased, verifiedIdentity);
-      expect(Object.keys(forwarded ?? {}).filter((key) => key.includes('_'))).toEqual([]);
+      expect(Object.keys(forwarded ?? {}).filter((key) => /[^a-z0-9-]/.test(key))).toEqual([]);
     }
     const kept = await forwardThroughChain(
       middlewares,
