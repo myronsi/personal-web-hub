@@ -1,0 +1,35 @@
+{
+  "name": "personal-web-hub",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Self-hosted single-user hub: records, documents, reminders and an AI chat",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "packageManager": "pnpm@12.30.1",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "node scripts/run-task.mjs build",
+    "test": "node scripts/run-task.mjs test",
+    "test:integration": "node scripts/run-task.mjs test:integration",
+    "lint": "node scripts/run-task.mjs lint",
+    "typecheck": "node scripts/run-task.mjs typecheck",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "hooks:install": "lefthook install"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^24.19.5",
+    "eslint": "^10.17.0",
+    "eslint-config-prettier": "^10.2.0",
+    "globals": "^17.15.0",
+    "lefthook": "^2.3.3",
+    "prettier": "^3.10.3",
+    "turbo": "^2.11.17",
+    "typescript": "6.0.3",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
+  }
+}

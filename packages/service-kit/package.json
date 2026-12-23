@@ -1,0 +1,73 @@
+{
+  "name": "@hub/service-kit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Building blocks for Personal Web Hub NestJS services: outbox, pg-boss, consumers, logs, auth guard, health, problem details, migrations",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing/index.d.ts",
+      "default": "./dist/testing/index.js"
+    },
+    "./testing/pglite": {
+      "types": "./dist/testing/pglite.d.ts",
+      "default": "./dist/testing/pglite.js"
+    }
+  },
+  "bin": {
+    "hub-keygen": "./dist/cli/keygen.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "keygen": "node dist/cli/keygen.js"
+  },
+  "dependencies": {
+    "@hub/contracts": "workspace:*",
+    "jose": "^6.3.1",
+    "pg": "^8.23.1",
+    "pg-boss": "^12.43.0",
+    "pino": "^10.4.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@nestjs/common": "^12.7.3",
+    "@nestjs/core": "^12.7.3",
+    "@nestjs/platform-express": "^12.7.3",
+    "@nestjs/testing": "^12.7.3",
+    "@testcontainers/postgresql": "^12.2.3",
+    "@types/express": "^5.0.6",
+    "@types/pg": "^8.23.1",
+    "@types/supertest": "^7.2.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "supertest": "^7.3.2",
+    "testcontainers": "^12.2.3",
+    "yaml": "^2.9.1"
+  },
+  "peerDependencies": {
+    "@electric-sql/pglite": "^0.6.3",
+    "@nestjs/common": "^12.7.3",
+    "@nestjs/core": "^12.7.3",
+    "@nestjs/platform-express": "^12.7.3",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "peerDependenciesMeta": {
+    "@electric-sql/pglite": {
+      "optional": true
+    }
+  }
+}
