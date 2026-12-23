@@ -25,11 +25,21 @@ export const STATIC_CONFIG_FILE = fileURLToPath(
 
 export type AliasHeadersStrategy = 'keep' | 'delete' | 'reject';
 
+interface StaticConfig {
+  global?: { aliasHeadersStrategy?: AliasHeadersStrategy };
+  entryPoints?: Record<string, { http?: { aliasHeadersStrategy?: AliasHeadersStrategy } }>;
+}
+
+function loadStaticConfig(): StaticConfig {
+  return parse(readFileSync(STATIC_CONFIG_FILE, 'utf8')) as StaticConfig;
+}
+
+export function loadEntryPointNames(): string[] {
+  return Object.keys(loadStaticConfig().entryPoints ?? {});
+}
+
 export function loadAliasHeadersStrategy(entryPoint = 'web'): AliasHeadersStrategy {
-  const document = parse(readFileSync(STATIC_CONFIG_FILE, 'utf8')) as {
-    global?: { aliasHeadersStrategy?: AliasHeadersStrategy };
-    entryPoints?: Record<string, { http?: { aliasHeadersStrategy?: AliasHeadersStrategy } }>;
-  };
+  const document = loadStaticConfig();
   return (
     document.entryPoints?.[entryPoint]?.http?.aliasHeadersStrategy ??
     document.global?.aliasHeadersStrategy ??
@@ -100,7 +110,7 @@ export async function forwardThroughChain(
   aliasHeadersStrategy: AliasHeadersStrategy = loadAliasHeadersStrategy(),
 ): Promise<Record<string, string> | undefined> {
   const headers = lowerCaseKeys(clientHeaders);
-  const aliases = [...headers.keys()].filter((key) => key.includes('_'));
+  const aliases = [...headers.keys()].filter((key) => /[^a-z0-9-]/.test(key));
   if (aliases.length > 0 && aliasHeadersStrategy === 'reject') {
     return undefined;
   }

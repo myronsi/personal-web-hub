@@ -50,7 +50,8 @@ passwords are refused by Postgres and by the init script instead.
     Tailscale for now; TLS with Tailscale certificates and a `websecure` entry point come in
     M3, before the Android app (ADR 039); `aliasHeadersStrategy: delete` drops header aliases
     such as `X_Hub_User_Id` before any middleware runs (ADR 031);
-  - entry point `ping` on `:8082` for the container health check;
+  - entry point `ping` on `:8082` for the container health check, with the same
+    `aliasHeadersStrategy` as every entry point;
   - routes come from container labels through `socket-proxy`, middlewares from `dynamic/`;
   - JSON access log with only time, duration, router, service, method, protocol and status
     codes. Headers and the request path are dropped: tokens and cookies never reach the log,
@@ -143,7 +144,7 @@ x-service-env: &service-env
   PORT: '3000'
   LOG_LEVEL: ${LOG_LEVEL:-info}
   SERVICE_VERSION: ${HUB_VERSION:-dev}
-  BUS_DATABASE_URL: postgres://hub_bus:${HUB_BUS_DB_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-hub}
+  BUS_DATABASE_URL: ${BUS_DATABASE_URL:-}
   HUB_TRUSTED_JWKS: ${HUB_TRUSTED_JWKS:-}
 ```
 
@@ -158,7 +159,7 @@ records:
   environment:
     <<: *service-env
     SERVICE_NAME: records
-    DATABASE_URL: postgres://svc_records:${RECORDS_DB_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-hub}
+    DATABASE_URL: ${RECORDS_DATABASE_URL:-}
     SERVICE_JWT_PRIVATE_JWK: ${RECORDS_JWT_PRIVATE_JWK:-}
   networks: [edge, backend]
   labels:
@@ -170,6 +171,18 @@ records:
     traefik.http.routers.records.middlewares: hub-secure@file
     traefik.http.routers.records.service: records
 ```
+
+Each service takes its two database connections as whole connection strings. They are secrets:
+`.env` holds them, and neither `compose.yaml` nor this file spells one out. Build each from
+these settings:
+
+| Setting  | `BUS_DATABASE_URL`    | `<SERVICE>_DATABASE_URL` |
+| -------- | --------------------- | ------------------------ |
+| Host     | `postgres`            | `postgres`               |
+| Port     | `5432`                | `5432`                   |
+| Database | `POSTGRES_DB`         | `POSTGRES_DB`            |
+| Role     | `hub_bus`             | `svc_<service>`          |
+| Password | `HUB_BUS_DB_PASSWORD` | `<SERVICE>_DB_PASSWORD`  |
 
 Route prefixes of every service are in `SERVICE_ROUTE_PREFIXES` (`@hub/contracts`). Notes per
 service:
@@ -190,6 +203,8 @@ Variables the service blocks add to `.env` (and to `.env.example`, empty):
 
 | Variable                              | Meaning                                                                                                      |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `BUS_DATABASE_URL`                    | Connection string of the role `hub_bus`, shared by all services (see the settings above).                    |
+| `<SERVICE>_DATABASE_URL`              | Connection string of the role `svc_<service>`.                                                               |
 | `<SERVICE>_JWT_PRIVATE_JWK`           | The service's Ed25519 private key, one line of JSON, from `pnpm --filter @hub/service-kit keygen <service>`. |
 | `HUB_TRUSTED_JWKS`                    | Public keys of all services: `{"auth":{…},"ai":{…},"records":{…},"notifications":{…}}`.                      |
 | `LOG_LEVEL`                           | Default `info`.                                                                                              |
