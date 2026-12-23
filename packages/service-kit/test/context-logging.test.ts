@@ -94,4 +94,22 @@ describe('logger', () => {
     expect(text).not.toContain('"synthetic"');
     expect(text).toContain('[redacted]');
   });
+
+  it('redacts sensitive keys at any depth and keeps errors intact', () => {
+    const { lines, stream } = capture();
+    const logger = createLogger({ service: 'auth', destination: stream });
+    logger.warn(
+      {
+        call: { request: { body: { user: { passphrase: 'synthetic-deep' } }, apiKey: 'k-1' } },
+        items: [{ refreshToken: 'synthetic-refresh' }],
+        err: new Error('boom'),
+      },
+      'nested',
+    );
+    const text = JSON.stringify(lines[0]);
+    expect(text).not.toContain('synthetic-deep');
+    expect(text).not.toContain('k-1');
+    expect(text).not.toContain('synthetic-refresh');
+    expect(lines[0]).toMatchObject({ err: { message: 'boom' } });
+  });
 });

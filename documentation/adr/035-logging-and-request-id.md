@@ -14,7 +14,13 @@
 - Одна строка на запрос: метод, путь без query, статус, длительность. Тела и заголовки не
   пишутся; `authorization`, `cookie`, `x-hub-identity`, поля `password/token/secret`
   редактируются.
+- Ключи `password`, `passphrase`, `token`, `accessToken`, `refreshToken`, `secret`,
+  `privateJwk`, `authorization`, `cookie`, `apiKey` редактируются на любой глубине вложенности
+  (`censorSensitive` в `formatters.log`), а не только на первом уровне.
 - Логи Nest идут через тот же pino (`PinoNestLogger`).
+- **Access-лог Traefik** тоже не пишет путь: в `RequestPath` попадает query-строка
+  (`/v1/search?q=…`). Оставлены только время, длительность, роутер, сервис, метод, протокол и
+  коды ответа; все заголовки отброшены.
 
 ## Почему
 

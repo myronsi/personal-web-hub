@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { createEvent, type EventEnvelope } from '@hub/contracts';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { importJWK, SignJWT } from 'jose';
 import request from 'supertest';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { AppModule } from '../example/src/app.module.js';
@@ -25,6 +26,11 @@ import {
   serviceAuthHeaders,
 } from '../src/testing/index.js';
 import { PgliteDatabase } from '../src/testing/pglite.js';
+import {
+  forwardThroughChain,
+  loadTraefikMiddlewares,
+  type TraefikMiddlewares,
+} from './support/traefik-gateway.js';
 
 const migrationsDir = fileURLToPath(new URL('../example/migrations', import.meta.url));
 
@@ -180,6 +186,79 @@ describe('example service over HTTP', () => {
     expect(missing.body).toMatchObject({ type: 'urn:hub:problem:not-found', status: 404 });
     const unknown = await request(server).get('/v1/nothing-here').set(user).expect(404);
     expect(unknown.headers['content-type']).toMatch(/^application\/problem\+json/);
+  });
+
+  describe('behind the real Traefik chain', () => {
+    const middlewares = loadTraefikMiddlewares();
+    let clientAccessToken: string;
+
+    beforeAll(async () => {
+      const authKey = await importJWK(pairs.auth!.privateJwk, 'EdDSA');
+      clientAccessToken = await new SignJWT({ did: 'device-1' })
+        .setProtectedHeader({ alg: 'EdDSA' })
+        .setIssuer('auth')
+        .setAudience('hub-access')
+        .setSubject('user-1')
+        .setIssuedAt()
+        .setExpirationTime('15m')
+        .sign(authKey);
+    });
+
+    async function throughGateway(
+      chainMiddlewares: TraefikMiddlewares,
+    ): Promise<Record<string, string>> {
+      const forwarded = await forwardThroughChain(
+        chainMiddlewares,
+        'hub-secure',
+        {
+          authorization: `Bearer ${clientAccessToken}`,
+          cookie: 'hub_refresh=synthetic',
+          'x-request-id': 'gateway-req-1',
+        },
+        async (toAuth) =>
+          toAuth.Authorization === `Bearer ${clientAccessToken}`
+            ? forwardAuthHeaders(pairs.auth!, { userId: 'user-1', deviceId: 'device-1' })
+            : undefined,
+      );
+      if (!forwarded) {
+        throw new Error('auth refused the synthetic client token');
+      }
+      return forwarded;
+    }
+
+    it('accepts what Traefik forwards for a client that sent its access token', async () => {
+      const forwarded = await throughGateway(middlewares);
+      expect(forwarded).not.toHaveProperty('authorization');
+      expect(forwarded).not.toHaveProperty('cookie');
+      await request(app.getHttpServer())
+        .post('/v1/records')
+        .set(forwarded)
+        .send({ type: 'note', title: 'via gateway' })
+        .expect(201);
+    });
+
+    it('refuses the same request when the chain lets the client token through', async () => {
+      const withoutStripping = structuredClone(middlewares);
+      withoutStripping['hub-secure']!.chain!.middlewares = withoutStripping[
+        'hub-secure'
+      ]!.chain!.middlewares.filter((name) => name !== 'hub-strip-credentials');
+      const forwarded = await throughGateway(withoutStripping);
+      expect(forwarded.authorization).toBe(`Bearer ${clientAccessToken}`);
+      const response = await request(app.getHttpServer())
+        .post('/v1/records')
+        .set(forwarded)
+        .send({ type: 'note', title: 'via leaky gateway' })
+        .expect(401);
+      expect(response.body.detail).toBe('Send either a service token or gateway identity');
+    });
+
+    it('refuses a service token sent together with gateway identity headers', async () => {
+      const service = await serviceAuthHeaders(pairs.ai!, 'ai', 'records', ['records:read']);
+      await request(app.getHttpServer())
+        .get('/v1/records/0193f2a4-7c1e-7000-8000-000000000001')
+        .set({ ...service, ...user })
+        .expect(401);
+    });
   });
 
   it('registers the event handler, which runs idempotently against the schema', async () => {

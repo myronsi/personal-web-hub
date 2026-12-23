@@ -14,6 +14,8 @@ import {
 import type { Principal } from './principal.js';
 import { TokenVerificationError, TokenVerifier } from './token-verifier.js';
 
+const GATEWAY_IDENTITY_HEADERS = [HEADERS.identity, HEADERS.userId, HEADERS.deviceId] as const;
+
 function header(request: RequestWithPrincipal, name: string): string | undefined {
   const value = request.headers[name];
   return Array.isArray(value) ? value[0] : value;
@@ -28,12 +30,12 @@ export class HubAuthGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    if (context.getType() !== 'http') {
-      return true;
-    }
     const targets = [context.getHandler(), context.getClass()];
     if (this.reflector.getAllAndOverride<boolean | undefined>(IS_PUBLIC, targets)) {
       return true;
+    }
+    if (context.getType() !== 'http') {
+      return false;
     }
     const request = context.switchToHttp().getRequest<RequestWithPrincipal>();
     const principal = await this.authenticate(request);
@@ -64,6 +66,13 @@ export class HubAuthGuard implements CanActivate {
 
   private async authenticate(request: RequestWithPrincipal): Promise<Principal> {
     const authorization = header(request, HEADERS.authorization);
+    const carriesGatewayIdentity = GATEWAY_IDENTITY_HEADERS.some(
+      (name) => header(request, name) !== undefined,
+    );
+    if (authorization !== undefined && carriesGatewayIdentity) {
+      this.logger.warn({ path: request.path }, 'request carries both a token and gateway identity');
+      throw ProblemError.unauthenticated('Send either a service token or gateway identity');
+    }
     try {
       if (authorization !== undefined) {
         const match = /^Bearer ([A-Za-z0-9_.-]+)$/.exec(authorization);

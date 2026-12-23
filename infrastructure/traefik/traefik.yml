@@ -38,6 +38,16 @@ log:
 accessLog:
   format: json
   fields:
-    defaultMode: keep
+    defaultMode: drop
+    names:
+      StartUTC: keep
+      Duration: keep
+      RouterName: keep
+      ServiceName: keep
+      RequestMethod: keep
+      RequestProtocol: keep
+      DownstreamStatus: keep
+      OriginStatus: keep
+      RequestCount: keep
     headers:
       defaultMode: drop

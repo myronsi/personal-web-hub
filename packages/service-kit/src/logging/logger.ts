@@ -9,11 +9,51 @@ export const REDACTED_PATHS = [
   'req.headers.cookie',
   'req.headers["x-hub-identity"]',
   'res.headers["set-cookie"]',
-  '*.password',
-  '*.token',
-  '*.secret',
-  '*.privateJwk',
 ];
+
+export const SENSITIVE_KEYS: ReadonlySet<string> = new Set(
+  [
+    'password',
+    'passphrase',
+    'token',
+    'accessToken',
+    'refreshToken',
+    'secret',
+    'privateJwk',
+    'authorization',
+    'cookie',
+    'apiKey',
+  ].map((key) => key.toLowerCase()),
+);
+
+const REDACTED = '[redacted]';
+const MAX_CENSOR_DEPTH = 8;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+export function censorSensitive(value: unknown, depth = 0): unknown {
+  if (depth > MAX_CENSOR_DEPTH) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => censorSensitive(item, depth + 1));
+  }
+  if (!isPlainObject(value)) {
+    return value;
+  }
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      key,
+      SENSITIVE_KEYS.has(key.toLowerCase()) ? REDACTED : censorSensitive(item, depth + 1),
+    ]),
+  );
+}
 
 export interface CreateLoggerOptions {
   service: string;
@@ -26,8 +66,11 @@ export function createLogger(options: CreateLoggerOptions): Logger {
     level: options.level ?? 'info',
     base: { service: options.service },
     timestamp: pino.stdTimeFunctions.isoTime,
-    formatters: { level: (label) => ({ level: label }) },
-    redact: { paths: REDACTED_PATHS, censor: '[redacted]' },
+    formatters: {
+      level: (label) => ({ level: label }),
+      log: (object) => censorSensitive(object) as Record<string, unknown>,
+    },
+    redact: { paths: REDACTED_PATHS, censor: REDACTED },
     mixin() {
       const context = getRequestContext();
       if (!context) {

@@ -17,3 +17,4 @@ ADR 001–027 записаны в документе «Personal Web Hub — Те
 | [036](036-testing-strategy.md)                    | Тесты: юнит + PGlite в `test`, testcontainers в `test:integration`                                                |
 | [037](037-compose-hardening.md)                   | Compose: прокси Docker-сокета, сегментация сетей, заготовка llama.cpp                                             |
 | [038](038-ci-and-secret-scanning.md)              | CI: действия по SHA, gitleaks-бинарник с проверкой хэша, хук по желанию                                           |
+| [039](039-cors-and-tls.md)                        | CORS через `hub-cors` с origin из окружения сейчас, TLS с сертификатами Tailscale в M3                            |

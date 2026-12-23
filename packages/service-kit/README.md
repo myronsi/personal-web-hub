@@ -57,6 +57,10 @@ never into the repository or a CI log.
   trusted service, addressed to this service and carry the required scopes;
 - otherwise the request must carry `x-hub-identity` signed by auth, and `x-hub-user-id` /
   `x-hub-device-id` must match its claims;
+- a request with both `Authorization` and any identity header is refused with 401: Traefik
+  removes client tokens after ForwardAuth (`hub-strip-credentials`), so both together mean a
+  broken gateway chain or a forged request;
+- non-HTTP contexts are refused unless the handler is `@Public()`;
 - a refusal is a 401 or 403 problem; the reason goes only to the server log.
 
 Decorators:
@@ -101,8 +105,9 @@ an Ed25519 pair.
 `createLogger({ service, level?, destination? })` returns pino; every line carries `service`,
 and inside a request or event handler also `requestId` and `traceId`, so a request can be
 followed across services with `docker compose logs | grep <id>`. Authorization and cookie
-headers, `x-hub-identity`, `set-cookie` and any `password`, `token`, `secret`, `privateJwk`
-field are redacted. `PinoNestLogger` makes Nest's own logs JSON lines too.
+headers, `x-hub-identity` and `set-cookie` are redacted, and so is any key named `password`,
+`passphrase`, `token`, `accessToken`, `refreshToken`, `secret`, `privateJwk`, `authorization`,
+`cookie` or `apiKey` at any depth (`censorSensitive`). `PinoNestLogger` makes Nest's own logs JSON lines too.
 
 ## Database and migrations (ADR 033)
 
