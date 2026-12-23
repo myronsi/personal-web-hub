@@ -1,6 +1,10 @@
 import {
+  EVENT_SUBSCRIPTIONS,
+  eventTypesMatching,
   parseEnvelope,
   parseEvent,
+  subscribedEventTypes,
+  type EventSubscriptionMap,
   type EventType,
   type HubEventOf,
   type HubEvent,
@@ -24,20 +28,49 @@ interface Registration {
 
 export type ConsumeResult = 'handled' | 'duplicate' | 'skipped';
 
+export type ConsumerOptions = SubscriptionOptions & { versions?: number[] };
+
 export class EventConsumer {
   private readonly registrations = new Map<string, Registration>();
+  private readonly subscribedTypes: readonly EventType[];
 
   constructor(
     readonly consumer: string,
     private readonly db: Database,
     private readonly logger: Logger,
-  ) {}
+    subscriptions: EventSubscriptionMap = EVENT_SUBSCRIPTIONS,
+  ) {
+    this.subscribedTypes = subscribedEventTypes(consumer, subscriptions);
+  }
 
   on<TType extends EventType>(
     type: TType,
     handler: EventHandler<TType>,
-    options: SubscriptionOptions & { versions?: number[] } = {},
+    options: ConsumerOptions = {},
   ): this {
+    this.register(type, handler as unknown as Registration['handler'], options);
+    return this;
+  }
+
+  onMatching(
+    filter: string,
+    handler: (event: HubEvent, tx: Queryable) => Promise<void>,
+    options: ConsumerOptions = {},
+  ): this {
+    const types = eventTypesMatching(filter).filter((type) => this.subscribedTypes.includes(type));
+    if (types.length === 0) {
+      throw new Error(`${this.consumer} is subscribed to no event matching ${filter}`);
+    }
+    for (const type of types) {
+      this.register(type, handler, options);
+    }
+    return this;
+  }
+
+  private register(type: EventType, handler: Registration['handler'], options: ConsumerOptions) {
+    if (!this.subscribedTypes.includes(type)) {
+      throw new Error(`${this.consumer} is not subscribed to ${type} in EVENT_SUBSCRIPTIONS`);
+    }
     if (this.registrations.has(type)) {
       throw new Error(`A handler for ${type} is already registered`);
     }
@@ -45,17 +78,26 @@ export class EventConsumer {
     this.registrations.set(type, {
       type,
       versions: new Set(versions),
-      handler: handler as unknown as Registration['handler'],
+      handler,
       options: subscription,
     });
-    return this;
   }
 
   get eventTypes(): string[] {
     return [...this.registrations.keys()];
   }
 
+  get unhandledEventTypes(): EventType[] {
+    return this.subscribedTypes.filter((type) => !this.registrations.has(type));
+  }
+
   async attach(bus: EventBus): Promise<void> {
+    if (this.unhandledEventTypes.length > 0) {
+      this.logger.warn(
+        { eventTypes: this.unhandledEventTypes },
+        'subscribed event types without a handler: their queue keeps growing',
+      );
+    }
     for (const registration of this.registrations.values()) {
       await bus.subscribe(
         registration.type,

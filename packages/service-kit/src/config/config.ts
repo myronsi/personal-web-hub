@@ -19,8 +19,11 @@ export const JwkSchema = z.looseObject({
 
 export const SCHEMA_NAME_PATTERN = /^[a-z][a-z0-9_]{0,62}$/;
 
+export const SERVICE_VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+
 export const serviceEnvSchema = z.object({
   SERVICE_NAME: z.string().regex(SERVICE_NAME_PATTERN),
+  SERVICE_VERSION: z.string().regex(SERVICE_VERSION_PATTERN).default('dev'),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('production'),
   HOST: z.string().default('0.0.0.0'),
   PORT: z.coerce.number().int().min(1).max(65535).default(SERVICE_PORT),
@@ -37,6 +40,7 @@ export type ServiceEnv = z.output<typeof serviceEnvSchema>;
 
 export interface ServiceConfig {
   service: string;
+  version: string;
   nodeEnv: ServiceEnv['NODE_ENV'];
   host: string;
   port: number;
@@ -75,6 +79,7 @@ export function loadServiceConfig(
   }
   return {
     service: value.SERVICE_NAME,
+    version: value.SERVICE_VERSION,
     nodeEnv: value.NODE_ENV,
     host: value.HOST,
     port: value.PORT,

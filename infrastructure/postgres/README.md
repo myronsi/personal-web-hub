@@ -7,7 +7,7 @@
     explicitly may connect or create objects;
   - creates `extensions` with `vector`;
   - creates role `hub_bus` that owns schema `pgboss` (the pg-boss queues shared by services;
-    jobs only, no domain data), connection limit 40;
+    jobs only, no domain data), connection limit 60 (4 per service instance, ADR 032);
   - for each service in `HUB_SERVICES` (default `auth ai records notifications`) creates role
     `svc_<service>` that owns schema `<service>` (migrations create tables there) and may use
     `extensions`, nothing else; connection limit 20, `search_path = <service>, extensions`.

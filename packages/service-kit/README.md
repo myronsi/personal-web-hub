@@ -23,12 +23,13 @@ await runService(AppModule.register({ config }), {
   the service's own (in its schema only), creates the Nest app with JSON logs, calls
   `configureApp` and listens. `configureApp(app)` applies the Express settings every service
   shares (client IPs are never used for authentication); call it on test apps too.
-- `ServiceKitModule.forRoot({ config, healthChecks?, outbox?, background? })` provides the
+- `ServiceKitModule.forRoot({ config, healthChecks?, health?, outbox?, subscriptions?, background? })`
+  provides the
   config, logger, database, token issuer and verifier, the global auth guard, the problem+json
   filter, the request-id middleware, `/healthz`, the outbox, its relay and the event consumer.
   With `background: true` (default) it starts the bus, the consumers and the relay when the
   application boots and stops them on shutdown; tests pass `false`.
-- Injection tokens: `SERVICE_CONFIG`, `LOGGER`, `DATABASE`, `EVENT_BUS`, `HEALTH_CHECKS`; classes
+- Injection tokens: `SERVICE_CONFIG`, `LOGGER`, `DATABASE`, `EVENT_BUS`, `JOBS`, `HEALTH_CHECKS`; classes
   `Outbox`, `OutboxRelay`, `EventConsumer`, `TokenIssuer`, `TokenVerifier`.
 
 ### Environment
@@ -36,6 +37,7 @@ await runService(AppModule.register({ config }), {
 | Variable                                | Meaning                                                                                    |
 | --------------------------------------- | ------------------------------------------------------------------------------------------ |
 | `SERVICE_NAME`                          | The service, e.g. `records`.                                                               |
+| `SERVICE_VERSION`                       | Reported by `/healthz`; set by the image build, default `dev`.                             |
 | `NODE_ENV`, `HOST`, `PORT`, `LOG_LEVEL` | Defaults `production`, `0.0.0.0`, `3000`, `info`.                                          |
 | `DATABASE_URL`                          | Connection of the service's own role `svc_<service>`, which has rights only on its schema. |
 | `DATABASE_SCHEMA`                       | Defaults to `SERVICE_NAME`; a plain identifier.                                            |
@@ -96,9 +98,18 @@ an Ed25519 pair.
   Docker network: `request<T>(method, path, { body?, scopes?, actingUserId?, signal? })` adds a
   fresh service token (audience = `target`), `x-request-id` and `traceparent`, parses JSON and
   turns problem responses into `ServiceCallError`. Default timeout 10 s.
-- `GET /healthz`: 200 `{status:"ok"}` or 503 `{status:"fail"}` with per-check results and no
-  error details (heartbeat logs are public); every check times out after 2 s. Not routed
-  through Traefik. `databaseHealthCheck(db)` is built in; extra checks via `healthChecks`.
+- `GET /healthz` answers a `HealthReport` from `@hub/contracts`: `status` `ok`, `degraded` or
+  `fail`, `service`, `version`, `checkedAt`, per-check results, and the counts `outbox`
+  (`pending`, `oldestPendingAgeSeconds`) and `queue` (`queued`, `oldestQueuedAgeSeconds`). HTTP
+  status 503 only for `fail`, which means a critical check failed; a slow or unreadable
+  non-critical signal makes the report `degraded` with 200. No error details are returned; the
+  reason goes to the log. Every check times out after 2 s. Not routed through Traefik.
+- Built-in checks: `databaseHealthCheck(db)` (critical), `outboxHealthCheck(store, 300)`
+  (degraded when the oldest unsent event is older than 300 s) and `queueHealthCheck(bus, 600)`
+  (degraded when a ready event for this service has waited more than 600 s). `health` changes
+  both limits; extra checks via `healthChecks`, `critical: false` for signals that must not take
+  the service out of rotation. `runHealthChecks(checks, { service, version })` builds a report
+  without HTTP.
 
 ## Logs (ADR 035)
 
@@ -138,20 +149,69 @@ headers, `x-hub-identity` and `set-cookie` are redacted, and so is any key named
   `retryBaseMs` 1000, `retryMaxMs` 5 min, `retentionSeconds` 7 days for sent rows,
   `purgeIntervalMs` 1 hour.
 - `EventBus` is the transport; `PgBossBus({ service, logger, connectionString | boss, schema?,
-bossOptions? })` implements it with pg-boss pub/sub: one job per subscribed queue
-  `<consumer>/<eventType>` (`queueName`), the event id as job id. Failed deliveries are retried
-  10 times (5 s … 10 min), then go to `<service>/dead-letter`, kept 30 days. The `pgboss` schema
-  is created by `infrastructure/postgres` and owned by the bus role. `bossOptions` passes extra
-  pg-boss settings, e.g. `{ schedule: true }` in notifications. NATS JetStream can replace it
-  behind the same interface.
+bossOptions?, subscriptions?, poolSize? })` implements it with pg-boss pub/sub: one job per
+  subscribed queue `<consumer>/<eventType>` (`queueName`), the event id as job id. Failed
+  deliveries are retried 10 times (5 s … 10 min), then go to `<consumer>/dead-letter`, kept 30
+  days. The `pgboss` schema is created by `infrastructure/postgres` and owned by the bus role.
+  `bossOptions` passes extra pg-boss settings, e.g. `{ schedule: true }` in the service that
+  owns cron schedules. The connection pool is 4 per instance (`poolSize`, ADR 032). NATS
+  JetStream can replace it behind the same interface.
+- Subscriptions are static: `EVENT_SUBSCRIPTIONS` in `@hub/contracts` lists who receives what.
+  `start()` applies the whole map, not only this service's part: it creates every consumer's
+  queues and dead-letter queue and subscribes them, so an event published before its consumer
+  ever ran is kept in that consumer's queue. A service can work only the queues the map gives
+  it; `subscribe` refuses others. `queueSnapshot()` counts ready jobs in its own queues for
+  `/healthz` (at most 10 000 per queue are counted).
 - `EventConsumer.on(type, handler, { versions?, retryLimit?, concurrency? })` registers a
-  handler; register in `onModuleInit` of a provider, the module subscribes them at bootstrap.
+  handler; `onMatching('records.record.*', handler)` registers one handler for every type of the
+  filter that the map gives this service. A handler for a type outside the map throws at
+  registration; subscribed types without a handler are logged as a warning at start, because
+  their queue keeps growing. Register in `onModuleInit` of a provider, the module subscribes
+  them at bootstrap.
   For every delivery, in one transaction of the service database, it inserts
   `(consumer, event id)` into `processed_events`; if it was already there the delivery is a
   duplicate and is acknowledged, otherwise the handler runs with that `tx`. Versions the
   handler does not list (default `[1]`) are skipped, e.g. during a version transition. A
   handler that throws makes the bus retry. `consume(raw)` returns `'handled' | 'duplicate' |
 'skipped'`.
+
+## Background jobs
+
+`JobScheduler`, injected as `JOBS` and implemented by `PgBossBus` and `InMemoryBus`, runs a
+service's own work later or on a schedule. Every job lives in the service's queue
+`<service>/job/<name>` (`jobQueueName`); names match `^[a-z][a-z0-9_.-]{0,63}$`, so a job can
+never reach another service's queue.
+
+```ts
+@Injectable()
+export class Reminders implements OnModuleInit {
+  constructor(@Inject(JOBS) private readonly jobs: JobScheduler) {}
+
+  async onModuleInit() {
+    await this.jobs.work<{ reminderId: string }>('reminder.fire', (data) =>
+      this.fire(data.reminderId),
+    );
+    await this.jobs.schedule('digest.daily', '0 7 * * *', {}, { tz: 'Europe/Berlin' });
+  }
+
+  plan(reminderId: string, at: Date) {
+    return this.jobs.send(
+      'reminder.fire',
+      { reminderId },
+      { startAfter: at, singletonKey: reminderId },
+    );
+  }
+}
+```
+
+| Method                                                          | Meaning                                                                                                           |
+| --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `send(name, data, { startAfter?, singletonKey?, retryLimit? })` | Queue a job; returns its id. With `singletonKey` an already waiting job of that key is replaced and keeps its id. |
+| `schedule(name, cron, data?, { tz?, key? })`                    | Store a cron schedule; it fires only in an instance whose bus has `bossOptions.schedule`.                         |
+| `unschedule(name, key?)`                                        | Remove it.                                                                                                        |
+| `work(name, handler, { concurrency? })`                         | Run `handler(data, { id })`; a throw retries 5 times (30 s … 1 h), then dead letter.                              |
+| `cancel(name, id)`                                              | Cancel a waiting job.                                                                                             |
+| `getQueueStats(name)`                                           | `queued`, `active`, `deferred`, `failed`.                                                                         |
 
 ## Testing (ADR 036)
 
@@ -161,7 +221,9 @@ bossOptions? })` implements it with pg-boss pub/sub: one job per subscribed queu
   `createTestConfig(service)` — a complete `ServiceConfig` whose URLs point nowhere;
 - `forwardAuthHeaders(authPair, { userId, deviceId? })` — headers Traefik would add after
   ForwardAuth; `serviceAuthHeaders(callerPair, caller, target, scopes?)`;
-- `InMemoryBus` — records published events and delivers them to subscribed handlers;
+- `InMemoryBus` — records published events and delivers them to subscribed handlers; also a
+  `JobScheduler`: jobs without `startAfter` run at once if a worker exists, `runPendingJobs()`
+  runs the delayed ones, `jobs` and `schedules` can be inspected;
 - `RecordingDatabase` — records SQL and answers through `respond` (default: no rows).
 
 `@hub/service-kit/testing/pglite`: `PgliteDatabase.create(schema)` — Postgres compiled to

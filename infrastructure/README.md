@@ -56,7 +56,8 @@ passwords are refused by Postgres and by the init script instead.
 - **socket-proxy**: Traefik reads labels through it; it allows only read-only container,
   network and event queries. The Docker socket itself is never mounted into Traefik.
 - **postgres** (`postgres/`): no published port. `postgresql.conf` sizes it for the 8 GB VPS
-  shared with the local model (≈ 1 GB for Postgres), logs to stderr, logs no statements, and
+  shared with the local model (≈ 1 GB for Postgres), allows 160 connections (role limits: 60
+  for `hub_bus`, 20 per service, plus reserve), logs to stderr, logs no statements, and
   logs no bind parameters of slow queries, because they may hold personal data. The init
   script and roles are described in `postgres/README.md`.
 - **llm** (`llm/`): llama.cpp server, OpenAI-compatible API at `http://llm:8080/v1` on
@@ -138,6 +139,7 @@ x-service-env: &service-env
   NODE_ENV: production
   PORT: '3000'
   LOG_LEVEL: ${LOG_LEVEL:-info}
+  SERVICE_VERSION: ${HUB_VERSION:-dev}
   BUS_DATABASE_URL: postgres://hub_bus:${HUB_BUS_DB_PASSWORD:-}@postgres:5432/${POSTGRES_DB:-hub}
   HUB_TRUSTED_JWKS: ${HUB_TRUSTED_JWKS:-}
 ```

@@ -14,9 +14,15 @@ export interface OutboxBatch {
   markFailed(id: string, error: string, nextAttemptAt: Date): Promise<void>;
 }
 
+export interface OutboxSnapshot {
+  pending: number;
+  oldestPendingAgeSeconds: number | null;
+}
+
 export interface OutboxStore {
   withPendingBatch<T>(limit: number, fn: (batch: OutboxBatch) => Promise<T>): Promise<T>;
   countPending(): Promise<number>;
+  pendingSnapshot(): Promise<OutboxSnapshot>;
   purgeSent(olderThanSeconds: number): Promise<number>;
 }
 
@@ -69,6 +75,23 @@ export class PgOutboxStore implements OutboxStore {
       'SELECT count(*) AS count FROM outbox WHERE sent_at IS NULL',
     );
     return Number(rows[0]?.count ?? 0);
+  }
+
+  async pendingSnapshot(): Promise<OutboxSnapshot> {
+    const { rows } = await this.db.query<{
+      pending: string | number;
+      oldest_age_seconds: string | number | null;
+    }>(
+      `SELECT count(*) AS pending,
+              floor(extract(epoch FROM now() - min(created_at))) AS oldest_age_seconds
+         FROM outbox WHERE sent_at IS NULL`,
+    );
+    const row = rows[0];
+    const age = row?.oldest_age_seconds;
+    return {
+      pending: Number(row?.pending ?? 0),
+      oldestPendingAgeSeconds: age === null || age === undefined ? null : Math.max(0, Number(age)),
+    };
   }
 
   async purgeSent(olderThanSeconds: number): Promise<number> {

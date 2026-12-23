@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { createEvent, type EventEnvelope } from '@hub/contracts';
+import { createEvent, HealthReportSchema, type EventEnvelope } from '@hub/contracts';
 import type { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { importJWK, SignJWT } from 'jose';
@@ -73,7 +73,14 @@ describe('example service over HTTP', () => {
 
   it('serves /healthz without authentication', async () => {
     const response = await request(app.getHttpServer()).get('/healthz').expect(200);
-    expect(response.body).toEqual({ status: 'ok', checks: { database: 'ok' } });
+    expect(HealthReportSchema.parse(response.body)).toMatchObject({
+      status: 'ok',
+      service: 'records',
+      version: '0.0.0-test',
+      checks: { database: 'ok', outbox: 'ok', queue: 'ok' },
+      outbox: { pending: 0, oldestPendingAgeSeconds: null },
+      queue: { queued: 0, oldestQueuedAgeSeconds: null },
+    });
     expect(response.headers['x-request-id']).toBeTruthy();
   });
 
@@ -285,7 +292,10 @@ describe('example service health', () => {
     });
     const app = await createApp(config, broken);
     const response = await request(app.getHttpServer()).get('/healthz').expect(503);
-    expect(response.body).toEqual({ status: 'fail', checks: { database: 'fail' } });
+    expect(response.body).toMatchObject({
+      status: 'fail',
+      checks: { database: 'fail', outbox: 'fail', queue: 'ok' },
+    });
     expect(JSON.stringify(response.body)).not.toContain('10.0.0.1');
     await app.close();
     expect(broken.closed).toBe(true);
