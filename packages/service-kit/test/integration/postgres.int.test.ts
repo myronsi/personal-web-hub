@@ -56,7 +56,13 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
     const started = container;
     const host = started.getHost();
     const port = started.getMappedPort(5432);
-    url = (user, password) => `postgres://${user}:${password}@${host}:${port}/hub`;
+    url = (user, password) => {
+      const connection = new URL(`postgres://${host}/hub`);
+      connection.port = String(port);
+      connection.username = user;
+      connection.password = password;
+      return connection.href;
+    };
   });
 
   afterAll(async () => {
