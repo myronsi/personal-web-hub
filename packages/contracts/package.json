@@ -1,0 +1,37 @@
+{
+  "name": "@hub/contracts",
+  "version": "0.1.0",
+  "private": true,
+  "description": "zod contracts shared by Personal Web Hub services and clients: event envelope, events, errors, headers, OpenAPI",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./openapi": {
+      "types": "./dist/openapi/index.d.ts",
+      "default": "./dist/openapi/index.js"
+    },
+    "./api/*": {
+      "types": "./dist/api/*/index.d.ts",
+      "default": "./dist/api/*/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint .",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@asteasolutions/zod-to-openapi": "^9.3.0",
+    "uuid": "^14.0.3",
+    "zod": "^4.6.7"
+  }
+}

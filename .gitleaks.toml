@@ -1,0 +1,14 @@
+title = "personal-web-hub"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Lockfile integrity hashes, line by line, and the license text"
+regexTarget = "line"
+regexes = [
+  '''^    resolution: \{integrity: sha512-[A-Za-z0-9+/]{86}==\}$''',
+]
+paths = [
+  '''^LICENSE$''',
+]

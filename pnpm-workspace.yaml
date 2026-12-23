@@ -1,0 +1,9 @@
+packages:
+  - apps/*
+  - services/*
+  - packages/*
+allowBuilds:
+  cpu-features: false
+  lefthook: false
+  protobufjs: false
+  ssh2: false

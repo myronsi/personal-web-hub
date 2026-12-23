@@ -1,0 +1,55 @@
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
+entryPoints:
+  web:
+    address: ':8000'
+    transport:
+      respondingTimeouts:
+        readTimeout: 60s
+        writeTimeout: 0s
+        idleTimeout: 180s
+    forwardedHeaders:
+      insecure: false
+    http:
+      aliasHeadersStrategy: delete
+  ping:
+    address: ':8082'
+
+ping:
+  entryPoint: ping
+
+api:
+  dashboard: false
+
+providers:
+  docker:
+    endpoint: tcp://socket-proxy:2375
+    exposedByDefault: false
+    network: personal-web-hub_edge
+    watch: true
+  file:
+    directory: /etc/traefik/dynamic
+    watch: true
+
+log:
+  level: INFO
+  format: json
+
+accessLog:
+  format: json
+  fields:
+    defaultMode: drop
+    names:
+      StartUTC: keep
+      Duration: keep
+      RouterName: keep
+      ServiceName: keep
+      RequestMethod: keep
+      RequestProtocol: keep
+      DownstreamStatus: keep
+      OriginStatus: keep
+      RequestCount: keep
+    headers:
+      defaultMode: drop
