@@ -6,6 +6,10 @@ import {
 } from '@asteasolutions/zod-to-openapi';
 import { z } from 'zod';
 import { API_VERSION, PATHS } from '../api.js';
+import * as ai from '../api/ai/index.js';
+import * as auth from '../api/auth/index.js';
+import * as records from '../api/records/index.js';
+import { ForwardAuthHeadersSchema } from '../headers.js';
 import { EVENT_DEFINITIONS } from '../events/registry.js';
 import { PROBLEM_CONTENT_TYPE, ProblemDetailsSchema, HTTP_STATUS_TITLES } from '../problem.js';
 
@@ -91,4 +95,114 @@ export function registerEventSchemas(registry: OpenAPIRegistry): void {
     const name = `${pascal}V${definition.version}`;
     registry.register(name, definition.envelope.meta({ description: definition.description }));
   }
+}
+
+function json(schema: z.ZodType, description = 'OK') {
+  return { description, content: { 'application/json': { schema } } };
+}
+
+function body(schema: z.ZodType) {
+  return { body: { required: true, content: { 'application/json': { schema } } } };
+}
+
+const PUBLIC: RouteConfig['security'] = [];
+const USER = [{ [SECURITY_SCHEMES.gateway]: [] }];
+const USER_OR_SERVICE = [...USER, { [SECURITY_SCHEMES.service]: [] }];
+const SET_REFRESH_COOKIE = `${auth.REFRESH_COOKIE_NAME}=<token>; HttpOnly; Secure; SameSite=Strict`;
+const session = {
+  ...json(auth.SessionResponseSchema),
+  headers: {
+    'Set-Cookie': { description: SET_REFRESH_COOKIE, schema: { type: 'string' as const } },
+  },
+};
+
+export const API_ROUTE_CONFIGS: readonly RouteConfig[] = [
+  {
+    ...auth.AUTH_ROUTES.totpEnrol,
+    security: PUBLIC,
+    responses: { 201: json(auth.TotpEnrolmentResponseSchema), ...problemResponses(409, 429, 500) },
+  },
+  {
+    ...auth.AUTH_ROUTES.totpConfirm,
+    security: PUBLIC,
+    request: body(auth.TotpConfirmRequestSchema),
+    responses: { 200: session, ...problemResponses(400, 401, 404, 409, 429, 500) },
+  },
+  {
+    ...auth.AUTH_ROUTES.login,
+    security: PUBLIC,
+    request: body(auth.LoginRequestSchema),
+    responses: { 200: session, ...problemResponses(400, 401, 429, 500) },
+  },
+  {
+    ...auth.AUTH_ROUTES.refresh,
+    security: PUBLIC,
+    request: { cookies: auth.RefreshCookiesSchema },
+    responses: { 200: session, ...problemResponses(401, 500) },
+  },
+  {
+    ...auth.AUTH_ROUTES.verify,
+    security: PUBLIC,
+    request: { headers: z.object({ authorization: z.string().startsWith('Bearer ') }) },
+    responses: {
+      200: { description: 'OK', headers: ForwardAuthHeadersSchema },
+      ...problemResponses(401),
+    },
+  },
+  {
+    ...records.RECORDS_ROUTES.create,
+    security: USER_OR_SERVICE,
+    request: body(records.CreateNoteRequestSchema),
+    responses: { 201: json(records.NoteRecordSchema), ...problemResponses(400, 401, 403, 500) },
+  },
+  {
+    ...records.RECORDS_ROUTES.list,
+    security: USER_OR_SERVICE,
+    request: { query: records.ListQuerySchema },
+    responses: { 200: json(records.NoteRecordPageSchema), ...problemResponses(400, 401, 403, 500) },
+  },
+  {
+    ...records.RECORDS_ROUTES.get,
+    security: USER_OR_SERVICE,
+    request: { params: records.RecordIdParamsSchema },
+    responses: {
+      200: json(records.NoteRecordSchema),
+      ...problemResponses(400, 401, 403, 404, 500),
+    },
+  },
+  {
+    ...records.RECORDS_ROUTES.update,
+    security: USER_OR_SERVICE,
+    request: { params: records.RecordIdParamsSchema, ...body(records.UpdateNoteRequestSchema) },
+    responses: {
+      200: json(records.NoteRecordSchema),
+      ...problemResponses(400, 401, 403, 404, 409, 500),
+    },
+  },
+  {
+    ...records.RECORDS_ROUTES.history,
+    security: USER_OR_SERVICE,
+    request: { params: records.RecordIdParamsSchema, query: records.ListQuerySchema },
+    responses: {
+      200: json(records.NoteVersionPageSchema),
+      ...problemResponses(400, 401, 403, 404, 500),
+    },
+  },
+  {
+    ...ai.AI_ROUTES.sendMessage,
+    security: USER,
+    request: body(ai.SendMessageRequestSchema),
+    responses: {
+      200: json(ai.SendMessageResponseSchema),
+      ...problemResponses(400, 401, 429, 500, 503),
+    },
+  },
+];
+
+export function generateApiDocument(version: string): OpenApiDocument {
+  const registry = createApiRegistry();
+  for (const route of API_ROUTE_CONFIGS) {
+    registry.registerPath(route);
+  }
+  return generateOpenApiDocument(registry, { service: 'api', version });
 }
