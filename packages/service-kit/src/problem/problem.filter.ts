@@ -1,4 +1,10 @@
-import { PROBLEM_CONTENT_TYPE, PROBLEM_TYPES, problem, type ProblemDetails } from '@hub/contracts';
+import {
+  HEADERS,
+  PROBLEM_CONTENT_TYPE,
+  PROBLEM_TYPES,
+  problem,
+  type ProblemDetails,
+} from '@hub/contracts';
 import {
   Catch,
   HttpException,
@@ -7,7 +13,7 @@ import {
   type ExceptionFilter,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
-import { getRequestContext } from '../context/request-context.js';
+import { getRequestContext, resolveRequestId } from '../context/request-context.js';
 import type { Logger } from '../logging/logger.js';
 import { LOGGER } from '../nest/tokens.js';
 import { ProblemError } from './problem-error.js';
@@ -62,10 +68,9 @@ export class ProblemDetailsFilter implements ExceptionFilter {
     const response = http.getResponse<Response>();
     const { problem: body, unexpected } = toProblem(error);
 
-    const requestId = getRequestContext()?.requestId;
-    if (requestId) {
-      body.requestId = requestId;
-    }
+    const requestId =
+      getRequestContext()?.requestId ?? resolveRequestId(request.headers[HEADERS.requestId]);
+    body.requestId = requestId;
     body.instance ??= request.path;
 
     if (unexpected) {
@@ -77,6 +82,7 @@ export class ProblemDetailsFilter implements ExceptionFilter {
     if (response.headersSent) {
       return;
     }
+    response.setHeader(HEADERS.requestId, requestId);
     response.status(body.status).type(PROBLEM_CONTENT_TYPE).send(JSON.stringify(body));
   }
 }

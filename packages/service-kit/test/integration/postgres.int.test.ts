@@ -1,18 +1,33 @@
+import { createServer, type AddressInfo } from 'node:net';
+import { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import {
+  GenericContainer,
+  getContainerRuntimeClient,
+  Wait,
+  type StartedTestContainer,
+} from 'testcontainers';
 import pg from 'pg';
 import { pino } from 'pino';
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, it, onTestFinished } from 'vitest';
 import {
+  configureApp,
+  createLogger,
   EventConsumer,
+  LOGGER,
+  migrate,
   Outbox,
   OutboxRelay,
   PgBossBus,
   PgDatabase,
   PgOutboxStore,
   runMigrations,
+  ServiceKitModule,
   serviceKitMigrations,
 } from '../../src/index.js';
+import { createTestConfig } from '../../src/testing/index.js';
 
 const IMAGE = 'pgvector/pgvector:0.8.7-pg18-trixie';
 const initScript = fileURLToPath(
@@ -30,6 +45,24 @@ const SYNTHETIC_TEST_PASSWORDS = {
 const docker = inject('dockerAvailable');
 
 const silent = pino({ level: 'silent' });
+
+async function freePort(): Promise<number> {
+  const server = createServer();
+  await new Promise<void>((resolve) => server.listen(0, resolve));
+  const { port } = server.address() as AddressInfo;
+  await new Promise((resolve) => server.close(resolve));
+  return port;
+}
+
+function recordUncaughtErrors(): unknown[] {
+  const uncaught: unknown[] = [];
+  const record = (error: unknown) => uncaught.push(error);
+  process.on('uncaughtExceptionMonitor', record);
+  onTestFinished(() => {
+    process.off('uncaughtExceptionMonitor', record);
+  });
+  return uncaught;
+}
 
 describe.skipIf(!docker)('Postgres init script and service-kit against real Postgres', () => {
   let container: StartedTestContainer | undefined;
@@ -50,7 +83,7 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
           mode: 0o755,
         },
       ])
-      .withExposedPorts(5432)
+      .withExposedPorts({ container: 5432, host: await freePort() })
       .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/, 2))
       .start();
     const started = container;
@@ -76,6 +109,7 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
     const db = new PgDatabase({
       connectionString: url(`svc_${service}`, SERVICES[service]),
       schema: service,
+      logger: silent,
       max: 2,
     });
     opened.push(db);
@@ -177,5 +211,75 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
     await recordsBus.publish(event);
     await new Promise((resolve) => setTimeout(resolve, 3000));
     expect(handled).toEqual([event.id]);
+  });
+
+  it('a connection lost between two queries of a transaction fails only the transaction', async () => {
+    const uncaught = recordUncaughtErrors();
+    const records = serviceDb('records');
+
+    await expect(
+      records.transaction(async (tx) => {
+        const { rows } = await tx.query<{ pid: number }>('SELECT pg_backend_pid() AS pid');
+        await records.query('SELECT pg_terminate_backend($1)', [rows[0]?.pid]);
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        await tx.query('SELECT 1');
+      }),
+    ).rejects.toThrow();
+
+    await expect(records.query('SELECT 1 AS ok')).resolves.toMatchObject({ rows: [{ ok: 1 }] });
+    expect(uncaught).toEqual([]);
+  });
+
+  it('a running service survives a Postgres restart', async () => {
+    const uncaught = recordUncaughtErrors();
+    const { config } = await createTestConfig('records', {
+      database: { url: url('svc_records', SERVICES.records), schema: 'records' },
+      bus: {
+        url: url('hub_bus', SYNTHETIC_TEST_PASSWORDS.HUB_BUS_DB_PASSWORD),
+        schema: 'pgboss',
+      },
+    });
+    await migrate(config);
+    const lines: Record<string, unknown>[] = [];
+    const destination = new Writable({
+      write(chunk: Buffer, _encoding, callback) {
+        lines.push(JSON.parse(chunk.toString()) as Record<string, unknown>);
+        callback();
+      },
+    });
+    const moduleRef = await Test.createTestingModule({
+      imports: [ServiceKitModule.forRoot({ config })],
+    })
+      .overrideProvider(LOGGER)
+      .useValue(createLogger({ service: 'records', destination }))
+      .compile();
+    const app = moduleRef.createNestApplication({ logger: false });
+    configureApp(app);
+    await app.init();
+    opened.push({ close: () => app.close() });
+    const health = () => request(app.getHttpServer()).get('/healthz');
+    await health().expect(200);
+
+    const runtime = await getContainerRuntimeClient();
+    const postgres = runtime.container.getById(container!.getId());
+    await postgres.stop();
+    await health().expect(503);
+    await postgres.start();
+    await expect
+      .poll(async () => (await health()).status, { timeout: 60_000, interval: 500 })
+      .toBe(200);
+
+    expect(uncaught).toEqual([]);
+    const lost = lines.filter((line) => line['msg'] === 'database connection lost');
+    expect(lost.length).toBeGreaterThan(0);
+    for (const line of lost) {
+      expect(Object.keys(line).sort()).toEqual(['code', 'level', 'msg', 'service', 'time']);
+      expect(line).toMatchObject({ level: 'warn', code: '57P01' });
+    }
+    const log = JSON.stringify(lines);
+    expect(log).not.toContain('postgres://');
+    for (const password of Object.values(SYNTHETIC_TEST_PASSWORDS)) {
+      expect(log).not.toContain(password);
+    }
   });
 });

@@ -106,10 +106,7 @@ export async function runHealthChecks(
         const result = await withTimeout(check.check(), options.timeoutMs ?? 2000);
         return { check, status: result?.status ?? ('ok' as const), result };
       } catch (error) {
-        options.logger?.warn(
-          { check: check.name, err: error instanceof Error ? error.message : String(error) },
-          'health check failed',
-        );
+        options.logger?.warn({ check: check.name, err: error }, 'health check failed');
         return { check, status: 'fail' as const, result: undefined };
       }
     }),

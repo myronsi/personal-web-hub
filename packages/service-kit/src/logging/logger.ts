@@ -55,6 +55,29 @@ export function censorSensitive(value: unknown, depth = 0): unknown {
   );
 }
 
+interface DatabaseError {
+  severity: string;
+  code?: string;
+  message?: string;
+  routine?: string;
+}
+
+function isDatabaseError(value: unknown): value is DatabaseError {
+  return typeof value === 'object' && value !== null && 'severity' in value;
+}
+
+function safeMessage({ code, message }: DatabaseError): string | undefined {
+  return code?.startsWith('22') ? message?.replace(/"[\s\S]*"/, '"[redacted]"') : message;
+}
+
+function serializeError(error: unknown): unknown {
+  if (isDatabaseError(error)) {
+    const { code, routine, severity } = error;
+    return { code, message: safeMessage(error), routine, severity };
+  }
+  return pino.stdSerializers.err(error as Error);
+}
+
 export interface CreateLoggerOptions {
   service: string;
   level?: LoggerOptions['level'];
@@ -69,6 +92,18 @@ export function createLogger(options: CreateLoggerOptions): Logger {
     formatters: {
       level: (label) => ({ level: label }),
       log: (object) => censorSensitive(object) as Record<string, unknown>,
+    },
+    serializers: { err: serializeError },
+    hooks: {
+      logMethod(args, method) {
+        const [first, text, ...rest] = args as unknown[];
+        const error = first instanceof Error ? first : (first as { err?: unknown } | null)?.err;
+        if (isDatabaseError(error) && (text === undefined || text === error.message)) {
+          method.apply(this, [first as object, safeMessage(error), ...rest]);
+          return;
+        }
+        method.apply(this, args);
+      },
     },
     redact: { paths: REDACTED_PATHS, censor: REDACTED },
     mixin() {

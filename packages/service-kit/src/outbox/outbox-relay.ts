@@ -74,7 +74,7 @@ export class OutboxRelay {
           const message = error instanceof Error ? error.message : String(error);
           await batch.markFailed(row.id, message, new Date(this.options.now().getTime() + delay));
           this.logger.warn(
-            { eventId: row.id, type: row.type, attempt, retryInMs: delay, err: message },
+            { eventId: row.id, type: row.type, attempt, retryInMs: delay, err: error },
             'outbox publish failed',
           );
         }
