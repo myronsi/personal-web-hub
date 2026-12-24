@@ -12,6 +12,39 @@ x-hardening: &hardening
     - no-new-privileges:true
   logging: *logging
 
+x-service: &service
+  <<: *hardening
+  profiles: [services]
+  read_only: true
+  tmpfs:
+    - /tmp:size=16m
+  cap_drop: [ALL]
+  user: '1000:1000'
+  mem_limit: 256m
+  depends_on:
+    postgres:
+      condition: service_healthy
+  healthcheck:
+    test:
+      [
+        'CMD',
+        'node',
+        '-e',
+        "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+      ]
+    interval: 30s
+    timeout: 5s
+    retries: 3
+    start_period: 30s
+
+x-service-env: &service-env
+  NODE_ENV: production
+  PORT: '3000'
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  SERVICE_VERSION: ${HUB_VERSION:-dev}
+  BUS_DATABASE_URL: ${BUS_DATABASE_URL:-}
+  HUB_TRUSTED_JWKS: ${HUB_TRUSTED_JWKS:-}
+
 services:
   traefik:
     <<: *hardening
@@ -112,6 +145,26 @@ services:
       timeout: 5s
       retries: 3
       start_period: 120s
+
+  records:
+    <<: *service
+    build:
+      context: ..
+      dockerfile: services/records/Dockerfile
+    environment:
+      <<: *service-env
+      SERVICE_NAME: records
+      DATABASE_URL: ${RECORDS_DATABASE_URL:-}
+      SERVICE_JWT_PRIVATE_JWK: ${RECORDS_JWT_PRIVATE_JWK:-}
+    networks: [edge, backend]
+    labels:
+      traefik.enable: 'true'
+      traefik.docker.network: personal-web-hub_edge
+      traefik.http.services.records.loadbalancer.server.port: '3000'
+      traefik.http.routers.records.rule: PathPrefix(`/v1/records`) || PathPrefix(`/v1/links`) || PathPrefix(`/v1/search`)
+      traefik.http.routers.records.entrypoints: web
+      traefik.http.routers.records.middlewares: hub-secure@file
+      traefik.http.routers.records.service: records
 
 networks:
   public: {}
