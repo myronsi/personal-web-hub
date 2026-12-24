@@ -129,7 +129,8 @@ headers, `x-hub-identity` and `set-cookie` are redacted, and so is any key named
 `passphrase`, `token`, `accessToken`, `refreshToken`, `secret`, `privateJwk`, `authorization`,
 `cookie` or `apiKey` at any depth (`censorSensitive`). A database error logged under `err` keeps
 only `code`, `message`, `routine` and `severity`, because `detail`, `where` and the query values
-can hold row data. `PinoNestLogger` makes Nest's own logs JSON lines too.
+can hold row data. For a data exception (SQLSTATE class 22) the quoted part of `message`, which is
+the rejected value, is replaced with `[redacted]`. `PinoNestLogger` makes Nest's own logs JSON lines too.
 
 ## Database and migrations (ADR 033)
 

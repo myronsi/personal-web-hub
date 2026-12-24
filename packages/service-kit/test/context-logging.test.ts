@@ -4,10 +4,14 @@ import { describe, expect, it } from 'vitest';
 import {
   createLogger,
   getRequestContext,
+  OutboxRelay,
+  PinoNestLogger,
   propagationHeaders,
   resolveRequestId,
   resolveTraceparent,
+  runHealthChecks,
   runWithRequestContext,
+  type OutboxStore,
 } from '../src/index.js';
 import { PgliteDatabase } from '../src/testing/pglite.js';
 
@@ -67,7 +71,10 @@ describe('logger', () => {
       );
     const duplicate = await fail('INSERT INTO titles VALUES ($1)', marker);
     const badJson = await fail('SELECT $1::text::json', `{"note": "${marker}"`);
-    const badUuid = await fail('SELECT $1::uuid', marker);
+    const badUuid = await fail('SELECT $1::uuid', `${marker} "${marker}`);
+    const missingTable = await db
+      .query('SELECT * FROM missing_table')
+      .catch((error: unknown) => error);
     await db.close();
     expect(duplicate.detail).toContain(marker);
     expect(badJson.where).toContain(marker);
@@ -93,17 +100,41 @@ describe('logger', () => {
     expect(lines.at(-1)).toHaveProperty('err.stack');
 
     const quoted = capture();
-    createLogger({ service: 'records', destination: quoted.stream }).error(
-      { err: badUuid },
-      'unhandled error',
-    );
-    expect(quoted.lines[0]?.['err']).toEqual({
-      code: '22P02',
-      message: `invalid input syntax for type uuid: "${marker}"`,
-      routine: expect.any(String),
-      severity: 'ERROR',
+    const quoting = createLogger({ service: 'records', destination: quoted.stream });
+    quoting.error({ err: badUuid }, 'unhandled error');
+    quoting.error(badUuid);
+    quoting.error({ err: badUuid });
+    new PinoNestLogger(quoting).error(badUuid);
+    await runHealthChecks([{ name: 'typed', check: () => Promise.reject(badUuid) }], {
+      service: 'records',
+      version: 'test',
+      logger: quoting,
     });
-    expect(JSON.stringify(quoted.lines).split(marker)).toHaveLength(2);
+    const row = { id: 'event-1', type: 'records.record.updated', attempts: 0 };
+    const store = {
+      withPendingBatch: (_limit: number, work: (batch: object) => Promise<unknown>) =>
+        work({ rows: [row], markSent: () => undefined, markFailed: () => undefined }),
+    } as unknown as OutboxStore;
+    await new OutboxRelay(store, { publish: () => Promise.reject(badUuid) }, quoting).relayOnce();
+
+    const redacted = 'invalid input syntax for type uuid: "[redacted]"';
+    expect(JSON.stringify(quoted.lines)).not.toContain(marker);
+    expect(quoted.lines).toHaveLength(6);
+    for (const line of quoted.lines) {
+      expect(line).toMatchObject({ err: { code: '22P02', message: redacted } });
+    }
+    expect(quoted.lines.slice(1, 4).map((line) => line['msg'])).toEqual([
+      redacted,
+      redacted,
+      redacted,
+    ]);
+
+    quoting.error(missingTable as Error);
+    const missing = 'relation "missing_table" does not exist';
+    expect(quoted.lines.at(-1)).toMatchObject({
+      msg: missing,
+      err: { code: '42P01', message: missing },
+    });
   });
 
   it('writes JSON lines with service, level and the request id', () => {
