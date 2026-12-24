@@ -115,3 +115,12 @@ it('does not send twice while an answer is pending', async () => {
   expect(sendMessage).toHaveBeenCalledOnce();
   expect(screen.getByRole('status').textContent).toBe('Waiting for the answer…');
 });
+
+it('does not sign in twice while the first try is pending', async () => {
+  const login = vi.fn<AuthClient['login']>(() => new Promise(() => undefined));
+  const user = start({ login });
+
+  await user.keyboard(`${FAKE_TOTP_CODE}{Enter}{Enter}`);
+
+  expect(login).toHaveBeenCalledOnce();
+});
