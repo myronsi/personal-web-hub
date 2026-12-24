@@ -184,6 +184,23 @@ describe.skipIf(!inject('dockerAvailable'))('records notes on real Postgres', ()
     });
   });
 
+  it('answers 409, never 404, to every loser of parallel PATCHes on one base revision', async () => {
+    for (let round = 0; round < 5; round += 1) {
+      const note = await createNote('user-race', `Race ${round}`);
+      const url = `/v1/records/${note.id}`;
+      const headers = await as('user-race');
+      const responses = await Promise.all(
+        Array.from({ length: 6 }, (_, i) =>
+          api('patch', url, headers, { baseRevision: 1, fields: { body: `writer ${i}` } }),
+        ),
+      );
+      expect(responses.map((response) => response.status).sort()).toEqual([
+        200, 409, 409, 409, 409, 409,
+      ]);
+      expect((await api('get', `${url}/history`, headers)).body.items).toHaveLength(2);
+    }
+  });
+
   it('hides notes of other users', async () => {
     const note = await createNote('user-a', 'Private');
     const url = `/v1/records/${note.id}`;

@@ -74,13 +74,17 @@ export class NotesStore {
     baseRevision: number,
     changes: Partial<NoteFields>,
   ): Promise<NoteRecord | 'not_found' | 'conflict'> {
-    const current = await this.get(tx, author.ownerId, id, 'FOR UPDATE OF r');
-    if (!current) {
+    const { rows } = await tx.query<{ revision: number }>(
+      'SELECT revision FROM records WHERE id = $1 AND owner_id = $2 FOR UPDATE',
+      [id, author.ownerId],
+    );
+    if (!rows[0]) {
       return 'not_found';
     }
-    if (current.revision !== baseRevision) {
+    if (rows[0].revision !== baseRevision) {
       return 'conflict';
     }
+    const current = (await this.get(tx, author.ownerId, id)) as NoteRecord;
     const revision = baseRevision + 1;
     await tx.query('UPDATE records SET revision = $2, updated_at = now() WHERE id = $1', [
       id,
@@ -90,11 +94,11 @@ export class NotesStore {
     return this.saveVersion(tx, author, id, revision, fields, Object.keys(changes));
   }
 
-  async get(db: Queryable, ownerId: string, id: string, lock = '') {
-    const { rows } = await db.query<Row>(
-      `${SELECT} AND r.id = $2 AND v.revision = r.revision ${lock}`,
-      [ownerId, id],
-    );
+  async get(db: Queryable, ownerId: string, id: string) {
+    const { rows } = await db.query<Row>(`${SELECT} AND r.id = $2 AND v.revision = r.revision`, [
+      ownerId,
+      id,
+    ]);
     return rows[0] && toRecord(rows[0]);
   }
 
