@@ -223,6 +223,27 @@ describe.skipIf(!inject('dockerAvailable'))('records notes on real Postgres', ()
     expect((await api('post', '/v1/records', 'user-a', tooLong)).status).toBe(400);
   });
 
+  it('refuses text Postgres cannot store and keeps emoji and CJK', async () => {
+    const note = await createNote('user-a', 'Emoji 📝 and 日本語', 'Body 🎉 中文');
+    expect(note.fields).toEqual({ title: 'Emoji 📝 and 日本語', body: 'Body 🎉 中文' });
+    const url = `/v1/records/${note.id}`;
+    for (const bad of ['before\u0000after', 'lone \ud800 surrogate', 'lone \udfff low']) {
+      const created = await api('post', '/v1/records', 'user-a', {
+        type: 'note',
+        fields: { title: 'Bad', body: bad },
+      });
+      expect(created.status).toBe(400);
+      const titled = await api('post', '/v1/records', 'user-a', {
+        type: 'note',
+        fields: { title: bad, body: '' },
+      });
+      expect(titled.status).toBe(400);
+      const patched = await api('patch', url, 'user-a', { baseRevision: 1, fields: { body: bad } });
+      expect(patched.status).toBe(400);
+    }
+    expect((await api('get', url, 'user-a')).body).toMatchObject({ revision: 1 });
+  });
+
   it('lets only ai create notes, and only for a user', async () => {
     const body = { type: 'note', fields: { title: 'From chat', body: '' } };
     const write = [SCOPES.records.write];

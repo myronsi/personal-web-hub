@@ -64,6 +64,18 @@ describe('M1 REST schemas', () => {
     expect(schema.safeParse({ ...valid, ...change }).success).toBe(false);
   });
 
+  it('refuses NUL and lone surrogates that Postgres cannot store, keeps emoji and CJK', () => {
+    const texts = (value: string) => [
+      records.NoteFieldsSchema.safeParse({ title: value, body: '' }).success,
+      records.NoteFieldsSchema.safeParse({ title: 'x', body: value }).success,
+      ai.SendMessageRequestSchema.safeParse({ text: value }).success,
+    ];
+    for (const bad of ['a\u0000b', 'a\ud800b', 'a\udfffb', '\udc00\ud800']) {
+      expect(texts(bad)).toEqual([false, false, false]);
+    }
+    expect(texts('Oat milk 🥛 牛奶')).toEqual([true, true, true]);
+  });
+
   it('coerces list query strings and defaults the limit', () => {
     expect(records.ListQuerySchema.parse({})).toEqual({ limit: 20 });
     expect(records.ListQuerySchema.parse({ limit: '5' })).toEqual({ limit: 5 });

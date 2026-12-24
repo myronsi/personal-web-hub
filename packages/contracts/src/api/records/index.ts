@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { apiPath, type ApiRoute } from '../../api.js';
 import { GlobalIdSchema } from '../../global-id.js';
+import { storableText } from '../storable-text.js';
 
 export const RECORDS_ROUTES = {
   create: { method: 'post', path: apiPath('/records') },
@@ -15,7 +16,10 @@ const revision = z.number().int().positive();
 const createdBy = z.enum(['user', 'ai']);
 
 export const NoteFieldsSchema = z
-  .object({ title: z.string().trim().min(1).max(200), body: z.string().max(50_000) })
+  .object({
+    title: storableText(z.string().trim().min(1).max(200)),
+    body: storableText(z.string().max(50_000)),
+  })
   .meta({ id: 'NoteFields' });
 
 export const CreateNoteRequestSchema = z
