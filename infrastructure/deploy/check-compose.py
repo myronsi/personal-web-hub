@@ -9,7 +9,10 @@ MEMORY_BUDGET = 6 * 1024**3
 SITE_PORTS = {"80", "443"}
 TAILNET = [ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48")]
 
-config = json.load(sys.stdin)
+try:
+    config = json.load(sys.stdin)
+except json.JSONDecodeError:
+    sys.exit("no compose configuration to check: docker compose config failed, see its error above")
 problems = []
 
 if config.get("name") != PROJECT:
