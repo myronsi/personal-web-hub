@@ -34,7 +34,7 @@ where a model is in place.
 | `POSTGRES_PASSWORD`                | postgres | Password of the admin role `hub_admin`; services never use it.                                                                                                                    |
 | `HUB_BUS_DB_PASSWORD`              | postgres | Role `hub_bus`, owner of the shared pg-boss schema.                                                                                                                               |
 | `<SERVICE>_DB_PASSWORD`            | postgres | Role `svc_<service>` for `auth`, `ai`, `records`, `notifications`.                                                                                                                |
-| `LLAMA_CPP_IMAGE`                  | llm      | llama.cpp server image; pin a digest once the model is chosen (`llm/README.md`).                                                                                                  |
+| `LLAMA_CPP_IMAGE`                  | llm      | llama.cpp server image; default: build `server-b13681` pinned by digest (`llm/README.md`).                                                                                        |
 | `LLM_MODELS_DIR`, `LLM_MODEL_FILE` | llm      | Directory with GGUF weights (default `infrastructure/llm/models/`) and the file name.                                                                                             |
 | `LLM_CONTEXT_SIZE`, `LLM_THREADS`  | llm      | Defaults `4096` and `3`.                                                                                                                                                          |
 | `HUB_IMAGE_TAG`                    | services | Tag of the service images, default `dev` for local builds; the images of `main` are tagged with the full commit SHA.                                                              |
@@ -178,6 +178,18 @@ its working directory and not against `compose.yaml`. On pull requests the job `
 only builds. On `main`, after every other job has passed, the job `images` pushes
 `ghcr.io/myronsi/hub-<service>:<full commit SHA>` with the job's own `GITHUB_TOKEN`; it is the
 only job with `packages: write`. The server never builds: it pulls these images (#22).
+
+A tag proves nothing: any job of this repository that declares `packages: write` can push over
+`hub-records:<sha>`. So `images` also signs each pushed digest with cosign keyless (Sigstore).
+The signature lies next to the image in GHCR and names the job's identity,
+`https://github.com/myronsi/personal-web-hub/.github/workflows/ci.yml@refs/heads/main`. The
+server checks it without a token and pulls by digest (#22):
+
+```sh
+cosign verify ghcr.io/myronsi/hub-records@sha256:<digest> \
+  --certificate-identity https://github.com/myronsi/personal-web-hub/.github/workflows/ci.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
 
 Third-party images are pinned by digest (ADR 037). The digest is the image index digest from
 the registry (`docker buildx imagetools inspect <image>`), the same one `docker compose pull`

@@ -43,22 +43,29 @@ expect_fail() {
 }
 
 expect_pass "defaults stay within the limits"
-grep -q 'memory limits: 5036 MiB of 6144 MiB' "$work/out" || {
+grep -q 'memory limits: 5036.0 MiB of 6144 MiB' "$work/out" || {
   echo "FAIL defaults: memory sum line missing"
   cat "$work/out"
   failures=$((failures + 1))
 }
 expect_pass "a specific bind address is accepted" HUB_BIND_ADDRESS=192.0.2.10
 expect_pass "memory sum just under 6 GiB" LLM_MEMORY_LIMIT=4607m
-expect_fail "memory sum of 6 GiB" "memory limits: 6144 MiB of 6144 MiB" LLM_MEMORY_LIMIT=4608m
+expect_fail "memory sum of 6 GiB" "memory limits: 6144.0 MiB of 6144 MiB" LLM_MEMORY_LIMIT=4608m
 expect_fail "port bound to every address" "traefik publishes 8080 on 0.0.0.0" HUB_BIND_ADDRESS=0.0.0.0
 expect_fail "port bound to every IPv6 address" "traefik publishes 8080 on ::" HUB_BIND_ADDRESS=::
+expect_fail "every IPv6 address written out" "traefik publishes 8080 on 0:0:0:0:0:0:0:0" HUB_BIND_ADDRESS=0:0:0:0:0:0:0:0
 expect_fail "port 443 is taken by the sites" "traefik publishes 443, " HUB_HTTP_PORT=443
 expect_fail "port 80 is taken by the sites" "traefik publishes 80, " HUB_HTTP_PORT=80
 project="-p other-name" expect_fail "project name differs" "project name is other-name"
 
 printf 'services:\n  records:\n    mem_limit: !reset null\n' >"$work/no-limit.yaml"
 extra_files="-f $work/no-limit.yaml" expect_fail "service without memory limit" "records has no memory limit"
+
+printf 'services:\n  traefik:\n    network_mode: host\n    ports: !reset []\n    networks: !reset []\n' >"$work/host.yaml"
+extra_files="-f $work/host.yaml" expect_fail "host network" "traefik uses the host network"
+
+printf 'services:\n  records:\n    mem_limit: 269064602\n' >"$work/fractions.yaml"
+extra_files="-f $work/fractions.yaml" expect_fail "fractions of MiB add up to 6 GiB" "memory limits reach 6144.2 MiB" LLM_MEMORY_LIMIT=4831418778
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures check(s) failed"

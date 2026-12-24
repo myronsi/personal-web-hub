@@ -120,7 +120,7 @@ services:
   llm:
     <<: *hardening
     profiles: [llm]
-    image: ${LLAMA_CPP_IMAGE:-ghcr.io/ggml-org/llama.cpp:server}
+    image: ${LLAMA_CPP_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-b13681@sha256:51eedc876589a6ac3f0d99b62aa37a538250801c3045e9fdf344cd3c3bdd63fe}
     restart: on-failure:3
     command:
       - --model

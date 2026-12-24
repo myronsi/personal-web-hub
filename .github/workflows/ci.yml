@@ -147,10 +147,12 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
       - name: Sign in to GHCR with the job token
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -159,7 +161,18 @@ jobs:
         working-directory: infrastructure
         env:
           HUB_IMAGE_TAG: ${{ github.sha }}
-        run: docker buildx bake --allow=fs.read=.. --file compose.yaml --push
+        run: docker buildx bake --allow=fs.read=.. --file compose.yaml --push --metadata-file "$RUNNER_TEMP/bake.json"
+      - name: Sign each pushed digest with the identity of this workflow on main
+        run: |
+          jq -r '.[] | objects | select(has("image.name")) | .["image.name"] + " " + .["containerimage.digest"]' "$RUNNER_TEMP/bake.json" |
+            while read -r name digest; do
+              pushed="$(docker buildx imagetools inspect "$name" --format '{{json .Manifest}}' | jq -r .digest)"
+              if [ "$pushed" != "$digest" ]; then
+                echo "$name points to $pushed in the registry, but this job built $digest"
+                exit 1
+              fi
+              cosign sign --yes "${name%:*}@$digest"
+            done
       - name: Sign out of GHCR
         if: always()
         run: docker logout ghcr.io
