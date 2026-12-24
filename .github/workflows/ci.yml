@@ -61,6 +61,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: Integration tests
         run: pnpm test:integration
+      - name: Compose limits (memory, bind address, ports, project name)
+        run: infrastructure/deploy/test/check-compose.sh
 
   tauri:
     name: tauri shell (Linux)
@@ -120,3 +122,44 @@ jobs:
         run: >-
           git log -p "${BASE_SHA:-HEAD~1}..HEAD" -- pnpm-lock.yaml
           | ./gitleaks stdin --config .gitleaks.toml --redact --no-banner --exit-code 1
+
+  image-build:
+    name: image build
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build every service image without pushing
+        working-directory: infrastructure
+        run: docker buildx bake --allow=fs.read=.. --file compose.yaml
+
+  images:
+    name: images
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [check, integration, tauri, gitleaks]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Sign in to GHCR with the job token
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      - name: Build and push every service image tagged with the commit
+        working-directory: infrastructure
+        env:
+          HUB_IMAGE_TAG: ${{ github.sha }}
+        run: docker buildx bake --allow=fs.read=.. --file compose.yaml --push
+      - name: Sign out of GHCR
+        if: always()
+        run: docker logout ghcr.io

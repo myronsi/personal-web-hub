@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+here="$(cd "$(dirname "$0")" && pwd)"
+compose_file="$here/../../compose.yaml"
+checker="$here/../check-compose.py"
+python="${PYTHON:-python3}"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+failures=0
+
+check() {
+  env "$@" docker compose -f "$compose_file" ${extra_files:-} ${project:-} --profile '*' config --format json \
+    | "$python" "$checker" >"$work/out" 2>&1
+}
+
+expect_pass() {
+  local name="$1"
+  shift
+  if check "$@"; then
+    echo "ok   $name"
+  else
+    echo "FAIL $name: expected pass"
+    cat "$work/out"
+    failures=$((failures + 1))
+  fi
+}
+
+expect_fail() {
+  local name="$1" pattern="$2"
+  shift 2
+  if check "$@"; then
+    echo "FAIL $name: expected failure"
+    cat "$work/out"
+    failures=$((failures + 1))
+  elif grep -q -- "$pattern" "$work/out"; then
+    echo "ok   $name"
+  else
+    echo "FAIL $name: output lacks '$pattern'"
+    cat "$work/out"
+    failures=$((failures + 1))
+  fi
+}
+
+expect_pass "defaults stay within the limits"
+grep -q 'memory limits: 5036 MiB of 6144 MiB' "$work/out" || {
+  echo "FAIL defaults: memory sum line missing"
+  cat "$work/out"
+  failures=$((failures + 1))
+}
+expect_pass "a specific bind address is accepted" HUB_BIND_ADDRESS=192.0.2.10
+expect_pass "memory sum just under 6 GiB" LLM_MEMORY_LIMIT=4607m
+expect_fail "memory sum of 6 GiB" "memory limits: 6144 MiB of 6144 MiB" LLM_MEMORY_LIMIT=4608m
+expect_fail "port bound to every address" "traefik publishes 8080 on 0.0.0.0" HUB_BIND_ADDRESS=0.0.0.0
+expect_fail "port bound to every IPv6 address" "traefik publishes 8080 on ::" HUB_BIND_ADDRESS=::
+expect_fail "port 443 is taken by the sites" "traefik publishes 443, " HUB_HTTP_PORT=443
+expect_fail "port 80 is taken by the sites" "traefik publishes 80, " HUB_HTTP_PORT=80
+project="-p other-name" expect_fail "project name differs" "project name is other-name"
+
+printf 'services:\n  records:\n    mem_limit: !reset null\n' >"$work/no-limit.yaml"
+extra_files="-f $work/no-limit.yaml" expect_fail "service without memory limit" "records has no memory limit"
+
+if [ "$failures" -gt 0 ]; then
+  echo "$failures check(s) failed"
+  exit 1
+fi
+echo "all compose checks passed"
