@@ -97,20 +97,22 @@ export function registerEventSchemas(registry: OpenAPIRegistry): void {
   }
 }
 
-function json(schema: z.ZodType, description = 'OK') {
-  return { description, content: { 'application/json': { schema } } };
+function ok(schema: z.ZodType) {
+  return { description: 'OK', content: { 'application/json': { schema } } };
 }
 
-function body(schema: z.ZodType) {
-  return { body: { required: true, content: { 'application/json': { schema } } } };
+function body(schema: z.ZodType, required = true) {
+  return { body: { required, content: { 'application/json': { schema } } } };
 }
 
 const PUBLIC: RouteConfig['security'] = [];
 const USER = [{ [SECURITY_SCHEMES.gateway]: [] }];
 const USER_OR_SERVICE = [...USER, { [SECURITY_SCHEMES.service]: [] }];
 const SET_REFRESH_COOKIE = `${auth.REFRESH_COOKIE_NAME}=<token>; HttpOnly; Secure; SameSite=Strict`;
+const note = ok(records.NoteRecordSchema);
+const identity = { description: 'OK', headers: ForwardAuthHeadersSchema };
 const session = {
-  ...json(auth.SessionResponseSchema),
+  ...ok(auth.SessionResponseSchema),
   headers: {
     'Set-Cookie': { description: SET_REFRESH_COOKIE, schema: { type: 'string' as const } },
   },
@@ -120,7 +122,7 @@ export const API_ROUTE_CONFIGS: readonly RouteConfig[] = [
   {
     ...auth.AUTH_ROUTES.totpEnrol,
     security: PUBLIC,
-    responses: { 201: json(auth.TotpEnrolmentResponseSchema), ...problemResponses(409, 429, 500) },
+    responses: { 201: ok(auth.TotpEnrolmentResponseSchema), ...problemResponses(409, 429, 500) },
   },
   {
     ...auth.AUTH_ROUTES.totpConfirm,
@@ -137,54 +139,45 @@ export const API_ROUTE_CONFIGS: readonly RouteConfig[] = [
   {
     ...auth.AUTH_ROUTES.refresh,
     security: PUBLIC,
-    request: { cookies: auth.RefreshCookiesSchema },
+    request: { cookies: auth.RefreshCookiesSchema, ...body(auth.RefreshRequestSchema, false) },
     responses: { 200: session, ...problemResponses(401, 500) },
   },
   {
     ...auth.AUTH_ROUTES.verify,
     security: PUBLIC,
     request: { headers: z.object({ authorization: z.string().startsWith('Bearer ') }) },
-    responses: {
-      200: { description: 'OK', headers: ForwardAuthHeadersSchema },
-      ...problemResponses(401),
-    },
+    responses: { 200: identity, ...problemResponses(401) },
   },
   {
     ...records.RECORDS_ROUTES.create,
     security: USER_OR_SERVICE,
     request: body(records.CreateNoteRequestSchema),
-    responses: { 201: json(records.NoteRecordSchema), ...problemResponses(400, 401, 403, 500) },
+    responses: { 201: note, ...problemResponses(400, 401, 403, 500) },
   },
   {
     ...records.RECORDS_ROUTES.list,
     security: USER_OR_SERVICE,
     request: { query: records.ListQuerySchema },
-    responses: { 200: json(records.NoteRecordPageSchema), ...problemResponses(400, 401, 403, 500) },
+    responses: { 200: ok(records.NoteRecordPageSchema), ...problemResponses(400, 401, 403, 500) },
   },
   {
     ...records.RECORDS_ROUTES.get,
     security: USER_OR_SERVICE,
     request: { params: records.RecordIdParamsSchema },
-    responses: {
-      200: json(records.NoteRecordSchema),
-      ...problemResponses(400, 401, 403, 404, 500),
-    },
+    responses: { 200: note, ...problemResponses(400, 401, 403, 404, 500) },
   },
   {
     ...records.RECORDS_ROUTES.update,
     security: USER_OR_SERVICE,
     request: { params: records.RecordIdParamsSchema, ...body(records.UpdateNoteRequestSchema) },
-    responses: {
-      200: json(records.NoteRecordSchema),
-      ...problemResponses(400, 401, 403, 404, 409, 500),
-    },
+    responses: { 200: note, ...problemResponses(400, 401, 403, 404, 409, 500) },
   },
   {
     ...records.RECORDS_ROUTES.history,
     security: USER_OR_SERVICE,
     request: { params: records.RecordIdParamsSchema, query: records.ListQuerySchema },
     responses: {
-      200: json(records.NoteVersionPageSchema),
+      200: ok(records.NoteVersionPageSchema),
       ...problemResponses(400, 401, 403, 404, 500),
     },
   },
@@ -193,7 +186,7 @@ export const API_ROUTE_CONFIGS: readonly RouteConfig[] = [
     security: USER,
     request: body(ai.SendMessageRequestSchema),
     responses: {
-      200: json(ai.SendMessageResponseSchema),
+      200: ok(ai.SendMessageResponseSchema),
       ...problemResponses(400, 401, 429, 500, 503),
     },
   },

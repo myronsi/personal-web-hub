@@ -15,6 +15,7 @@ export const ACCESS_TOKEN_TTL_SECONDS = 600;
 export const REFRESH_COOKIE_NAME = 'hub_refresh';
 
 const id = z.string().min(1).max(128);
+const deviceToken = z.string().min(32).max(512);
 
 export const TotpCodeSchema = z.string().regex(/^\d{6}$/, 'Code must be 6 digits');
 
@@ -46,16 +47,18 @@ export const SessionResponseSchema = z
     expiresIn: z.number().int().positive(),
     userId: id,
     deviceId: id,
+    deviceToken,
   })
   .meta({ id: 'SessionResponse' });
 
-export const RefreshCookiesSchema = z.object({
-  [REFRESH_COOKIE_NAME]: z.string().min(32).max(512),
-});
+export const RefreshRequestSchema = z.object({ deviceToken }).meta({ id: 'RefreshRequest' });
+
+export const RefreshCookiesSchema = z.object({ [REFRESH_COOKIE_NAME]: deviceToken.optional() });
 
 export type TotpEnrolmentResponse = z.infer<typeof TotpEnrolmentResponseSchema>;
 export type TotpConfirmRequest = z.infer<typeof TotpConfirmRequestSchema>;
 export type LoginRequest = z.infer<typeof LoginRequestSchema>;
 export type SessionResponse = z.infer<typeof SessionResponseSchema>;
+export type RefreshRequest = z.infer<typeof RefreshRequestSchema>;
 export type RefreshCookies = z.infer<typeof RefreshCookiesSchema>;
 export type Device = z.infer<typeof DeviceSchema>;

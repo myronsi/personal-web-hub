@@ -13,22 +13,19 @@ const secret = 'A'.repeat(32);
 const otpauthUri = `otpauth://totp/Hub:owner?secret=${secret}&issuer=Hub`;
 const device = { name: 'Test laptop', platform: 'linux' } satisfies auth.Device;
 const fields = { title: 'Buy oat milk', body: 'Two cartons.' } satisfies records.NoteFields;
-const saved = { revision: 1, fields, createdAt: at } as const;
-const note = {
-  id,
-  type: 'note',
-  ...saved,
-  updatedAt: at,
-  createdBy: 'ai',
-} satisfies records.NoteRecord;
-const version = { recordId: id, ...saved, createdBy: 'user' } satisfies records.NoteVersion;
+const saved = { revision: 1, fields, createdAt: at, createdBy: 'ai' } as const;
+const note = { id, type: 'note', ...saved, updatedAt: at } satisfies records.NoteRecord;
+const version = { recordId: id, ...saved } satisfies records.NoteVersion;
 const token = { accessToken: 'aaa.bbb.ccc', tokenType: 'Bearer', expiresIn: 600 } as const;
 
 const enrolment = { enrolmentId, secret, otpauthUri, expiresAt: at };
 const confirm = { enrolmentId, code: '123456', device } satisfies auth.TotpConfirmRequest;
 const login = { code: '654321', device } satisfies auth.LoginRequest;
-const session = { ...token, userId: 'u1', deviceId: 'd1' } satisfies auth.SessionResponse;
-const cookies = { hub_refresh: 'r'.repeat(43) } satisfies auth.RefreshCookies;
+const deviceToken = 'r'.repeat(43);
+const ids = { userId: 'u1', deviceId: 'd1' };
+const session = { ...token, ...ids, deviceToken } satisfies auth.SessionResponse;
+const refresh = { deviceToken } satisfies auth.RefreshRequest;
+const cookies = { hub_refresh: deviceToken } satisfies auth.RefreshCookies;
 const create = { type: 'note', fields } satisfies records.CreateNoteRequest;
 const update = { baseRevision: 1, fields: { body: 'Three.' } } satisfies records.UpdateNoteRequest;
 const params = { id } satisfies records.RecordIdParams;
@@ -48,6 +45,7 @@ const cases: [string, z.ZodType, object, object][] = [
   ['TotpConfirmRequest', auth.TotpConfirmRequestSchema, confirm, { code: '12345a' }],
   ['LoginRequest', auth.LoginRequestSchema, login, { device: { ...device, name: ' ' } }],
   ['SessionResponse', auth.SessionResponseSchema, session, { accessToken: 'opaque' }],
+  ['RefreshRequest', auth.RefreshRequestSchema, refresh, { deviceToken: 'short' }],
   ['RefreshCookies', auth.RefreshCookiesSchema, cookies, { hub_refresh: 'short' }],
   ['CreateNoteRequest', records.CreateNoteRequestSchema, create, { type: 'goal' }],
   ['UpdateNoteRequest', records.UpdateNoteRequestSchema, update, { fields: {} }],
@@ -88,6 +86,12 @@ describe('M1 OpenAPI document', () => {
       Object.keys(item).map((method) => `${method} ${path}`),
     );
     expect(documented.sort()).toEqual(routes.map((r) => `${r.method} ${r.path}`).sort());
+  });
+
+  it('refreshes by device token in the body or by the cookie', () => {
+    const refreshOperation = operation(auth.AUTH_ROUTES.refresh);
+    expect(refreshOperation?.requestBody).toMatchObject({ required: false });
+    expect(refreshOperation?.parameters).toMatchObject([{ in: 'cookie', required: false }]);
   });
 
   it('puts every path under the Traefik prefix of its service', () => {

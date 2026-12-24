@@ -39,11 +39,13 @@ export const ListQuerySchema = z.object({
   cursor: z.string().min(1).max(512).optional(),
 });
 
+const RECORD_TIMESTAMPS =
+  'createdAt and createdBy belong to revision 1; updatedAt to the latest one';
 const versionFields = { revision, fields: NoteFieldsSchema, createdAt: timestamp, createdBy };
 
 export const NoteRecordSchema = z
   .object({ id: GlobalIdSchema, type: z.literal('note'), ...versionFields, updatedAt: timestamp })
-  .meta({ id: 'NoteRecord' });
+  .meta({ id: 'NoteRecord', description: RECORD_TIMESTAMPS });
 
 export const NoteVersionSchema = z
   .object({ recordId: GlobalIdSchema, ...versionFields })

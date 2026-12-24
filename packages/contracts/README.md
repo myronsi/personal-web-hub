@@ -79,14 +79,13 @@ the COO.
 
 ## REST schemas
 
-`src/api/<service>/` (`@hub/contracts/api/auth`, `…/ai`, `…/records`, `…/notifications`) holds
-the request and response schemas of each service, a type for each, and its routes as plain
-`{ method, path }` constants. M1 (#3): auth signs in the one owner by TOTP (no user name; the
-refresh token travels only in the `HttpOnly; Secure; SameSite=Strict` cookie); records serves
-`note` with the global id as `{id}`, newest-first lists with an opaque cursor, and `PATCH` with
-`baseRevision` (409 when stale); ai answers `{ reply, recordId }`, `recordId` `null` when nothing
-was saved. `generateApiDocument(version)` (`@hub/contracts/openapi`) builds their OpenAPI 3.1
-document from `API_ROUTE_CONFIGS`.
+`src/api/<service>/` (`@hub/contracts/api/auth`, `…/ai`, `…/records`, `…/notifications`) holds each
+service's request and response schemas, a type for each, and its routes as plain `{ method, path }`
+constants. M1 (#3): auth signs in the one owner by TOTP (no user name); apps keep `deviceToken` in
+the OS store and refresh with it in the body, the web version by cookie; records serves `note` with
+the global id as `{id}`, newest-first lists with an opaque cursor, and `PATCH` with `baseRevision`
+(409 when stale); ai answers `{ reply, recordId }`, `recordId` `null` when nothing was saved.
+`generateApiDocument(version)` in `@hub/contracts/openapi` builds the OpenAPI 3.1 document.
 
 ## HTTP
 
