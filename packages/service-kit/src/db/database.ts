@@ -1,5 +1,7 @@
+import { AsyncResource } from 'node:async_hooks';
 import pg from 'pg';
 import { SCHEMA_NAME_PATTERN } from '../config/config.js';
+import type { Logger } from '../logging/logger.js';
 
 export interface QueryResult<R> {
   rows: R[];
@@ -29,9 +31,16 @@ export function assertSchemaName(schema: string): void {
   }
 }
 
+export function connectionLostListener(logger: Logger) {
+  return AsyncResource.bind((error: Error & { code?: string }) => {
+    logger.warn({ code: error.code }, 'database connection lost');
+  });
+}
+
 export interface PgDatabaseOptions {
   connectionString: string;
   schema: string;
+  logger: Logger;
   applicationName?: string;
   max?: number;
   statementTimeoutMs?: number;
@@ -47,6 +56,10 @@ export class PgDatabase implements Database {
       max: options.max ?? 10,
       application_name: options.applicationName ?? options.schema,
       options: `-c search_path=${options.schema},extensions -c statement_timeout=${options.statementTimeoutMs ?? 30_000}`,
+    });
+    this.pool.on('error', connectionLostListener(options.logger));
+    this.pool.on('connect', (client) => {
+      client.on('error', () => undefined);
     });
   }
 

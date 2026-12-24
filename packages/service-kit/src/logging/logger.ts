@@ -55,6 +55,14 @@ export function censorSensitive(value: unknown, depth = 0): unknown {
   );
 }
 
+function serializeError(error: unknown): unknown {
+  if (typeof error === 'object' && error !== null && 'severity' in error) {
+    const { code, message, routine, severity } = error as Record<string, unknown>;
+    return { code, message, routine, severity };
+  }
+  return pino.stdSerializers.err(error as Error);
+}
+
 export interface CreateLoggerOptions {
   service: string;
   level?: LoggerOptions['level'];
@@ -70,6 +78,7 @@ export function createLogger(options: CreateLoggerOptions): Logger {
       level: (label) => ({ level: label }),
       log: (object) => censorSensitive(object) as Record<string, unknown>,
     },
+    serializers: { err: serializeError },
     redact: { paths: REDACTED_PATHS, censor: REDACTED },
     mixin() {
       const context = getRequestContext();

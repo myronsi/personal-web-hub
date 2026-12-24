@@ -93,12 +93,14 @@ export class ServiceKitModule implements NestModule {
       },
       {
         provide: DATABASE,
-        useFactory: (): Database =>
+        useFactory: (logger: Logger): Database =>
           new PgDatabase({
             connectionString: config.database.url,
             schema: config.database.schema,
             applicationName: config.service,
+            logger,
           }),
+        inject: [LOGGER],
       },
       {
         provide: TokenIssuer,

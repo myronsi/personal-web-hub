@@ -9,6 +9,7 @@ import {
   resolveTraceparent,
   runWithRequestContext,
 } from '../src/index.js';
+import { PgliteDatabase } from '../src/testing/pglite.js';
 
 function capture() {
   const lines: Record<string, unknown>[] = [];
@@ -54,6 +55,43 @@ describe('request context', () => {
 });
 
 describe('logger', () => {
+  it('keeps the row data of a database error out of the log', async () => {
+    const marker = 'invented-marker-7f3a';
+    const db = await PgliteDatabase.create('records');
+    await db.query('CREATE TABLE titles (title text PRIMARY KEY)');
+    await db.query('INSERT INTO titles VALUES ($1)', [marker]);
+    const fail = (text: string, value: string) =>
+      db.query(text, [value]).then(
+        () => expect.fail('the query had to fail'),
+        (error: unknown) => error as Error & { detail?: string; where?: string },
+      );
+    const duplicate = await fail('INSERT INTO titles VALUES ($1)', marker);
+    const badJson = await fail('SELECT $1::text::json', `{"note": "${marker}"`);
+    await db.close();
+    expect(duplicate.detail).toContain(marker);
+    expect(badJson.where).toContain(marker);
+
+    const { lines, stream } = capture();
+    const logger = createLogger({ service: 'records', destination: stream });
+    for (const error of [duplicate, badJson]) {
+      logger.error({ err: error }, 'unhandled error');
+      logger.error(error);
+      const copied = Object.assign({}, error, { message: error.message, queue: 'jobs' });
+      logger.error({ err: copied }, 'pg-boss error');
+    }
+    logger.error({ err: new Error('plain') }, 'unhandled error');
+
+    expect(JSON.stringify(lines)).not.toContain(marker);
+    expect(Object.keys(lines[0]?.['err'] as object).sort()).toEqual([
+      'code',
+      'message',
+      'routine',
+      'severity',
+    ]);
+    expect(lines[0]).toMatchObject({ err: { code: '23505', severity: 'ERROR' } });
+    expect(lines.at(-1)).toHaveProperty('err.stack');
+  });
+
   it('writes JSON lines with service, level and the request id', () => {
     const { lines, stream } = capture();
     const logger = createLogger({ service: 'records', destination: stream });
