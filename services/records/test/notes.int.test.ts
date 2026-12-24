@@ -308,6 +308,28 @@ describe.skipIf(!inject('dockerAvailable'))('records notes on real Postgres', ()
     expect(await count()).toEqual(before);
   });
 
+  it('lets the records role add versions but never change or delete them', async () => {
+    const note = await createNote('user-history', 'Kept');
+    await api('patch', `/v1/records/${note.id}`, 'user-history', {
+      baseRevision: 1,
+      fields: { body: 'second' },
+    });
+    const db = app.get<Database>(DATABASE);
+    const versions = async () =>
+      (await db.query('SELECT * FROM record_versions ORDER BY record_id, revision')).rows;
+    const stored = await versions();
+    expect((await db.query('SELECT current_user AS role')).rows).toEqual([{ role: 'svc_records' }]);
+    for (const statement of [
+      "UPDATE record_versions SET fields = '{}'",
+      'DELETE FROM record_versions',
+      'TRUNCATE record_versions',
+      'TRUNCATE records CASCADE',
+    ]) {
+      await expect(db.query(statement)).rejects.toThrow('record_versions is append-only');
+    }
+    expect(await versions()).toEqual(stored);
+  });
+
   it('keeps notes and versions across a restart of the service and the database', async () => {
     const note = await createNote('user-restart', 'Survivor');
     const url = `/v1/records/${note.id}`;
