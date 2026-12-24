@@ -63,6 +63,8 @@ jobs:
         run: pnpm test:integration
       - name: Compose limits (memory, bind address, ports, project name)
         run: infrastructure/deploy/test/check-compose.sh
+      - name: Deploy and rollback on the server, without a server
+        run: infrastructure/deploy/test/rollback.sh
 
   tauri:
     name: tauri shell (Linux)

@@ -1,0 +1,16 @@
+[Unit]
+Description=Personal Web Hub: start the newest green commit, roll back on failed health checks
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/personal-web-hub/hub.env
+StateDirectory=personal-web-hub
+StateDirectoryMode=0700
+ExecStart=/usr/local/sbin/hub-deploy
+TimeoutStartSec=15min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes

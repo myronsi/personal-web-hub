@@ -177,7 +177,7 @@ CI builds every service that has a `build:` block with `docker buildx bake`, run
 its working directory and not against `compose.yaml`. On pull requests the job `image build`
 only builds. On `main`, after every other job has passed, the job `images` pushes
 `ghcr.io/myronsi/hub-<service>:<full commit SHA>` with the job's own `GITHUB_TOKEN`; it is the
-only job with `packages: write`. The server never builds: it pulls these images (#22).
+only job with `packages: write`. The server never builds: it pulls these images, see `deploy/README.md` (ADR 040).
 
 A tag proves nothing: any job of this repository that declares `packages: write` can push over
 `hub-records:<sha>`. So `images` also signs each pushed digest with cosign keyless (Sigstore).

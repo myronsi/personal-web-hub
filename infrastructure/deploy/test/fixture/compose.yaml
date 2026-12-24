@@ -1,0 +1,13 @@
+services:
+  app:
+    image: ${HUB_TEST_REGISTRY:-}/hub-test:${HUB_IMAGE_TAG:-dev}
+    command: ['sleep', '3600']
+    mem_limit: 32m
+    networks: [edge]
+    healthcheck:
+      test: ['CMD', 'test', '-f', '/healthy']
+      interval: 1s
+      retries: 3
+
+networks:
+  edge: {}
