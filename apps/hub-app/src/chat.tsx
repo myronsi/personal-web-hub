@@ -11,14 +11,23 @@ interface Message {
 export function Chat({ ai, accessToken }: { ai: AiClient; accessToken: string }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState('');
-  const { error, pending, run } = useSubmit(
+  const { error, setError, pending, run } = useSubmit(
     'Your session has ended. Reload the page to sign in again.',
   );
 
   function send(event: SyntheticEvent) {
     event.preventDefault();
     const request = SendMessageRequestSchema.safeParse({ text: draft });
-    if (pending || !request.success) return;
+    if (pending) return;
+    if (!request.success) {
+      const issue = request.error.issues[0];
+      setError(
+        issue?.code === 'too_big'
+          ? `Message is longer than ${String(issue.maximum)} characters`
+          : 'Type a message',
+      );
+      return;
+    }
     void run(async () => {
       const { reply } = await ai.sendMessage(accessToken, request.data);
       setMessages((earlier) => [
@@ -53,7 +62,6 @@ export function Chat({ ai, accessToken }: { ai: AiClient; accessToken: string })
           onChange={(event) => {
             setDraft(event.target.value);
           }}
-          maxLength={SendMessageRequestSchema.shape.text.maxLength ?? undefined}
           autoComplete="off"
           autoFocus
           readOnly={pending}
