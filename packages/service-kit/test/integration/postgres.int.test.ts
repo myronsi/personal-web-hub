@@ -290,6 +290,67 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
     await expect(records.query('SELECT id FROM frozen')).resolves.toMatchObject({ rows: [] });
   });
 
+  it('the outbox relay and the queue consumer carry on by themselves after a freeze', async () => {
+    const busUrl = url('hub_bus', SYNTHETIC_TEST_PASSWORDS.HUB_BUS_DB_PASSWORD);
+    const bus = (service: 'records' | 'notifications') =>
+      new PgBossBus({ service, logger: silent, connectionString: busUrl });
+    const recordsBus = bus('records');
+    const notificationsBus = bus('notifications');
+    await recordsBus.start();
+    await notificationsBus.start();
+    opened.push({ close: () => recordsBus.stop() }, { close: () => notificationsBus.stop() });
+
+    const records = serviceDb('records', { queryTimeoutMs: 1000 });
+    const notifications = serviceDb('notifications', { queryTimeoutMs: 1000 });
+    const handled: string[] = [];
+    const consumer = new EventConsumer('notifications', notifications, silent);
+    consumer.on('records.record.deleted', (event) => {
+      handled.push(event.id);
+      return Promise.resolve();
+    });
+    await consumer.attach(notificationsBus);
+
+    const enqueue = () =>
+      records.transaction((tx) =>
+        new Outbox('records').enqueue(tx, 'records.record.deleted', {
+          recordId: 'records:task:4',
+          recordType: 'task',
+        }),
+      );
+    const runtime = await getContainerRuntimeClient();
+    const postgres = runtime.container.getById(container!.getId());
+    let frozen = false;
+    const relay = new OutboxRelay(
+      new PgOutboxStore(records),
+      {
+        publish: async (event) => {
+          if (!frozen) {
+            await postgres.pause();
+            frozen = true;
+          }
+          await recordsBus.publish(event);
+        },
+      },
+      silent,
+      { pollIntervalMs: 200 },
+    );
+    onTestFinished(async () => {
+      await postgres.unpause().catch(() => undefined);
+      await relay.stop();
+    });
+
+    const first = await enqueue();
+    relay.start();
+    await expect.poll(() => frozen).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    expect(handled).not.toContain(first.id);
+    await postgres.unpause();
+
+    await expect.poll(() => handled, { timeout: 30_000, interval: 250 }).toContain(first.id);
+    const second = await enqueue();
+    await expect.poll(() => handled, { timeout: 30_000, interval: 250 }).toContain(second.id);
+  });
+
   it('migrations are not cut by the query limit', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'hub-slow-migration-'));
     onTestFinished(() => rm(directory, { recursive: true, force: true }));
