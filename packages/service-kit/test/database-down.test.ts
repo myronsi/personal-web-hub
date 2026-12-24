@@ -70,23 +70,32 @@ describe('while the database is down', () => {
     onTestFinished(() => app.close());
     const user = await forwardAuthHeaders(pairs.auth!, { userId: 'user-1' });
 
+    await app.listen(0, '127.0.0.1');
+    const send = () =>
+      request(app.getHttpServer())
+        .post('/v1/records')
+        .set({ ...user, 'x-request-id': 'req-down' })
+        .send({ type: 'note', title: 'x' })
+        .expect(503);
+    const moreThanThePoolHolds = 12;
     const started = Date.now();
-    const response = await request(app.getHttpServer())
-      .post('/v1/records')
-      .set({ ...user, 'x-request-id': 'req-down' })
-      .send({ type: 'note', title: 'x' })
-      .expect(503);
+    const responses = await Promise.all(Array.from({ length: moreThanThePoolHolds }, send));
     expect(Date.now() - started).toBeLessThan(3000);
-    expect(response.headers['content-type']).toMatch(/^application\/problem\+json/);
-    expect(response.body).toMatchObject({
-      type: 'urn:hub:problem:unavailable',
-      requestId: 'req-down',
-    });
+    for (const response of responses) {
+      expect(response.headers['content-type']).toMatch(/^application\/problem\+json/);
+      expect(response.body).toMatchObject({
+        type: 'urn:hub:problem:unavailable',
+        requestId: 'req-down',
+      });
+    }
 
     await request(app.getHttpServer()).get('/healthz').expect(503);
     await request(app.getHttpServer()).get('/healthz').expect(503);
 
-    expect(lines.map((line) => line['msg'])).toEqual(['request completed', 'health check failed']);
+    expect(lines.map((line) => line['msg'])).toEqual([
+      ...Array<string>(moreThanThePoolHolds).fill('request completed'),
+      'health check failed',
+    ]);
     const log = JSON.stringify(lines);
     expect(log).not.toContain('127.0.0.1');
     expect(log).not.toContain('stack');

@@ -24,6 +24,7 @@ import {
   PgDatabase,
   PgOutboxStore,
   runMigrations,
+  type PgDatabaseOptions,
   ServiceKitModule,
   serviceKitMigrations,
 } from '../../src/index.js';
@@ -105,12 +106,16 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
     await container?.stop();
   });
 
-  function serviceDb(service: keyof typeof SERVICES): PgDatabase {
+  function serviceDb(
+    service: keyof typeof SERVICES,
+    options: Partial<PgDatabaseOptions> = {},
+  ): PgDatabase {
     const db = new PgDatabase({
       connectionString: url(`svc_${service}`, SERVICES[service]),
       schema: service,
       logger: silent,
       max: 2,
+      ...options,
     });
     opened.push(db);
     return db;
@@ -228,6 +233,30 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
 
     await expect(records.query('SELECT 1 AS ok')).resolves.toMatchObject({ rows: [{ ok: 1 }] });
     expect(uncaught).toEqual([]);
+  });
+
+  it('a query waiting for a busy pool fails within the connection timeout', async () => {
+    const records = serviceDb('records', { max: 1, connectTimeoutMs: 300 });
+    let release: () => void = () => undefined;
+    let holder: Promise<void> | undefined;
+    await new Promise<void>((entered) => {
+      holder = records.transaction(
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve;
+            entered();
+          }),
+      );
+    });
+
+    const started = Date.now();
+    await expect(records.query('SELECT 1')).rejects.toMatchObject({
+      name: 'DatabaseUnavailableError',
+      code: 'ETIMEDOUT',
+    });
+    expect(Date.now() - started).toBeLessThan(2000);
+    release();
+    await holder;
   });
 
   it('a running service survives a Postgres restart', async () => {

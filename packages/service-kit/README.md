@@ -41,6 +41,7 @@ await runService(AppModule.register({ config }), {
 | `NODE_ENV`, `HOST`, `PORT`, `LOG_LEVEL` | Defaults `production`, `0.0.0.0`, `3000`, `info`.                                          |
 | `DATABASE_URL`                          | Connection of the service's own role `svc_<service>`, which has rights only on its schema. |
 | `DATABASE_SCHEMA`                       | Defaults to `SERVICE_NAME`; a plain identifier.                                            |
+| `DATABASE_CONNECT_TIMEOUT_MS`           | Longest wait for a new or a free connection, 100 to 60000; default 3000.                   |
 | `BUS_DATABASE_URL`                      | Connection of the shared role `hub_bus` that owns the pg-boss schema.                      |
 | `BUS_SCHEMA`                            | Default `pgboss`.                                                                          |
 | `SERVICE_JWT_PRIVATE_JWK`               | This service's Ed25519 private key as one line of JSON.                                    |
