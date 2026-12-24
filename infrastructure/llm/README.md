@@ -16,8 +16,8 @@ the VPS (open question in the document). Until then the container has no model t
 2. Put it into the directory set as `LLM_MODELS_DIR` (default `infrastructure/llm/models/`).
 3. Set `LLM_MODEL_FILE` to the file name, and optionally `LLM_THREADS`, `LLM_CONTEXT_SIZE`,
    `LLM_MEMORY_LIMIT` (default 3500m; the VPS budget is ≈ 3 GB for the models).
-4. Pin the image: set `LLAMA_CPP_IMAGE` to a released tag or, better, a digest
-   (`ghcr.io/ggml-org/llama.cpp:server@sha256:…`) instead of the moving `server` tag.
+4. Start it with `--profile llm`. The image is pinned in `compose.yaml` to build `server-b13681`
+   and its digest; `LLAMA_CPP_IMAGE` overrides it with another build, always with its digest.
 
 Without a model file the container exits and stops after three restarts
 (`restart: on-failure:3`); the rest of the stack is unaffected.
