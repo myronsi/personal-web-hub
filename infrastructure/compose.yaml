@@ -50,7 +50,7 @@ services:
   traefik:
     <<: *hardening
     profiles: [core]
-    image: traefik:v3.8.3
+    image: traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09
     command:
       - --configFile=/etc/traefik/traefik.yml
     environment:
@@ -75,7 +75,7 @@ services:
   socket-proxy:
     <<: *hardening
     profiles: [core]
-    image: tecnativa/docker-socket-proxy:3.4
+    image: tecnativa/docker-socket-proxy:3.4@sha256:c515059ceacd2c91caae8c89476d2bdd16d5380cd87fd408dabc11a1ba106c78
     environment:
       CONTAINERS: '1'
       NETWORKS: '1'
@@ -91,7 +91,7 @@ services:
   postgres:
     <<: *hardening
     profiles: [core]
-    image: pgvector/pgvector:0.8.7-pg18-trixie
+    image: pgvector/pgvector:0.8.7-pg18-trixie@sha256:ab49524d18df7200b74ac9a475e1db6297fc1eb57da4c214c63d10ecc4b754fa
     command: ['postgres', '-c', 'config_file=/etc/postgresql/postgresql.conf']
     environment:
       POSTGRES_USER: hub_admin
@@ -120,8 +120,8 @@ services:
 
   llm:
     <<: *hardening
-    profiles: [core]
-    image: ${LLAMA_CPP_IMAGE:-ghcr.io/ggml-org/llama.cpp:server}
+    profiles: [llm]
+    image: ${LLAMA_CPP_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-b13681@sha256:51eedc876589a6ac3f0d99b62aa37a538250801c3045e9fdf344cd3c3bdd63fe}
     restart: on-failure:3
     command:
       - --model
@@ -149,9 +149,12 @@ services:
 
   records:
     <<: *service
+    image: ghcr.io/myronsi/hub-records:${HUB_IMAGE_TAG:-dev}
     build:
       context: ..
       dockerfile: services/records/Dockerfile
+      labels:
+        org.opencontainers.image.source: https://github.com/myronsi/personal-web-hub
     environment:
       <<: *service-env
       SERVICE_NAME: records

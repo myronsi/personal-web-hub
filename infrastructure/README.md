@@ -15,8 +15,13 @@ docker compose --env-file .env -f infrastructure/compose.yaml --profile core up 
 
 | Profile    | Containers                                                            |
 | ---------- | --------------------------------------------------------------------- |
-| `core`     | `traefik`, `socket-proxy`, `postgres` (with pgvector), `llm`          |
+| `core`     | `traefik`, `socket-proxy`, `postgres` (with pgvector)                 |
+| `llm`      | `llm`, the local model; only with a model file in `LLM_MODELS_DIR`    |
 | `services` | the NestJS services; each lane adds its block, see "Adding a service" |
+
+Without a model file llama.cpp exits after three restarts, so a start that waits for health
+checks (`up --wait`) would fail. That is why `llm` has its own profile and is started only
+where a model is in place.
 
 ## Variables
 
@@ -29,9 +34,10 @@ docker compose --env-file .env -f infrastructure/compose.yaml --profile core up 
 | `POSTGRES_PASSWORD`                | postgres | Password of the admin role `hub_admin`; services never use it.                                                                                                                    |
 | `HUB_BUS_DB_PASSWORD`              | postgres | Role `hub_bus`, owner of the shared pg-boss schema.                                                                                                                               |
 | `<SERVICE>_DB_PASSWORD`            | postgres | Role `svc_<service>` for `auth`, `ai`, `records`, `notifications`.                                                                                                                |
-| `LLAMA_CPP_IMAGE`                  | llm      | llama.cpp server image; pin a digest once the model is chosen (`llm/README.md`).                                                                                                  |
+| `LLAMA_CPP_IMAGE`                  | llm      | llama.cpp server image; default: build `server-b13681` pinned by digest (`llm/README.md`).                                                                                        |
 | `LLM_MODELS_DIR`, `LLM_MODEL_FILE` | llm      | Directory with GGUF weights (default `infrastructure/llm/models/`) and the file name.                                                                                             |
 | `LLM_CONTEXT_SIZE`, `LLM_THREADS`  | llm      | Defaults `4096` and `3`.                                                                                                                                                          |
+| `HUB_IMAGE_TAG`                    | services | Tag of the service images, default `dev` for local builds; the images of `main` are tagged with the full commit SHA.                                                              |
 | `LLM_MEMORY_LIMIT`                 | llm      | Default `3500m`.                                                                                                                                                                  |
 
 Compose uses `${VAR:-default}` and never `${VAR:?}`, so `config` works without `.env`; empty
@@ -114,7 +120,9 @@ file only ever holds configuration that runs. The `x-service` anchor holds the s
 NestJS service shares (profile `services`, read-only root filesystem, `/tmp` as tmpfs, no
 capabilities, user `1000:1000`, 256 MB, Postgres healthy first, `/healthz` health check) and
 `x-service-env` the shared environment. The `records` block is the example to copy: build
-context `..` with `services/<service>/Dockerfile`, its own `SERVICE_NAME`, `DATABASE_URL` and
+context `..` with `services/<service>/Dockerfile`, the image
+`ghcr.io/myronsi/hub-<service>:${HUB_IMAGE_TAG:-dev}` and the build label
+`org.opencontainers.image.source`, its own `SERVICE_NAME`, `DATABASE_URL` and
 `SERVICE_JWT_PRIVATE_JWK`, the networks `edge` and `backend`, and the Traefik labels of its
 router with `hub-secure@file`. `services/records/Dockerfile` builds in two stages with
 `pnpm deploy --prod`; the root `.dockerignore` keeps `.env` files, `.git` and `node_modules`
@@ -162,6 +170,55 @@ Variables the service blocks add to `.env` (and to `.env.example`, empty):
 
 The network `egress` is declared as `egress: {}` (not internal) when the first service that
 needs it is added.
+
+## Images
+
+CI builds every service that has a `build:` block with `docker buildx bake`, run in
+`infrastructure/` with `--allow=fs.read=..`, because bake resolves the build context against
+its working directory and not against `compose.yaml`. On pull requests the job `image build`
+only builds. On `main`, after every other job has passed, the job `images` pushes
+`ghcr.io/myronsi/hub-<service>:<full commit SHA>` with the job's own `GITHUB_TOKEN`; it is the
+only job with `packages: write`. The server never builds: it pulls these images (#22).
+
+A tag proves nothing: any job of this repository that declares `packages: write` can push over
+`hub-records:<sha>`. So `images` also signs each pushed digest with cosign keyless (Sigstore).
+The signature lies next to the image in GHCR and names the job's identity,
+`https://github.com/myronsi/personal-web-hub/.github/workflows/ci.yml@refs/heads/main`. The
+server checks it without a token and pulls by digest (#22):
+
+```sh
+cosign verify ghcr.io/myronsi/hub-records@sha256:<digest> \
+  --certificate-identity https://github.com/myronsi/personal-web-hub/.github/workflows/ci.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+Third-party images are pinned by digest (ADR 037). The digest is the image index digest from
+the registry (`docker buildx imagetools inspect <image>`), the same one `docker compose pull`
+records. An update changes tag and digest in one commit.
+
+### Making a new image public (the owner, once per image)
+
+GitHub creates a package as **private** on its first push, whatever the repository's
+visibility. The server pulls without a token, so after the first `images` run on `main` the
+owner switches each new package to public once. This cannot be undone.
+
+1. github.com → your profile → **Packages** → the package, for example `hub-records`.
+2. **Package settings** (right-hand side).
+3. **Danger Zone** → **Change visibility** → **Public**.
+4. Type the package name and click **I understand the consequences, change package
+   visibility**.
+
+Check without signing in: `docker logout ghcr.io && docker pull ghcr.io/myronsi/hub-records:<sha>`.
+
+### Limits checked in CI
+
+`deploy/check-compose.py` reads `docker compose config --format json` with every profile and
+fails when the memory limits of all services add up to 6 GiB or more, when a service has no
+memory limit, when a port is published on every address (empty host IP, `0.0.0.0`, `::`) or on
+80 or 443 (the public sites on the server), or when the project is not `personal-web-hub`
+(Traefik's labels name the network `personal-web-hub_edge`). It prints numbers and names only,
+never the configuration, which holds secrets. `deploy/test/check-compose.sh` runs it in the
+integration job against the real file and against wrong values.
 
 ## Running one service outside Docker
 

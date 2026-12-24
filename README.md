@@ -47,8 +47,8 @@ docker compose --env-file .env -f infrastructure/compose.yaml --profile core con
 docker compose --env-file .env -f infrastructure/compose.yaml --profile core up -d
 ```
 
-Профиль `core` — Traefik, Postgres + pgvector и локальная модель; в профиль `services` каждый
-сервис добавляется вместе со своим Dockerfile. Порты публикуются только на `HUB_BIND_ADDRESS`
+Профиль `core` — Traefik и Postgres + pgvector, профиль `llm` — локальная модель (только если
+есть файл модели), в профиль `services` каждый сервис добавляется вместе со своим Dockerfile. Порты публикуются только на `HUB_BIND_ADDRESS`
 (адрес Tailscale или `127.0.0.1`). Переменные и конфигурация описаны в
 [infrastructure/README.md](infrastructure/README.md).
 
