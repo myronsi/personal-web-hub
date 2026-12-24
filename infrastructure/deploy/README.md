@@ -3,14 +3,23 @@
 The server pulls; GitHub never connects to it (ADR 040). Every 5 minutes `hub-deploy` asks the
 GitHub API for the newest green CI run of `main`. If that commit is new and not marked failed,
 it downloads the commit's `infrastructure/` folder, checks the limits with the server's real
-settings (`check-compose.py`), pulls the images CI pushed, starts them and waits for the health
-checks. If they fail, it starts the last good commit again and never tries the failed one again.
+settings (`check-compose.py`), pulls the images CI pushed and checks with `cosign` that each one
+was signed by the job `images` of `ci.yml` on `main` for exactly this commit. Only then it starts
+the pulled digests and waits for the health checks. If they fail, it starts the last good commit again and never tries the failed one again.
 
 Rollback does not undo database migrations; the rule that keeps this safe is in ADR 040.
 
 ## Install (the CEO, as root)
 
-Needs Docker with Compose, `curl`, `python3` and `flock`; Ubuntu ships all but Docker.
+Needs Docker with Compose, `curl`, `python3` and `flock`; Ubuntu ships all but Docker and cosign.
+
+0. Install cosign 3.1.5 from sigstore's GitHub release, checked against its SHA-256:
+
+   ```sh
+   curl -fsSLO https://github.com/sigstore/cosign/releases/download/v3.1.5/cosign_3.1.5_amd64.deb
+   echo "d87793649f2525dcd7c34edbd3ea00247788d4aa6e1332d62f9f16a072c44c92  cosign_3.1.5_amd64.deb" | sha256sum --check --strict
+   dpkg -i cosign_3.1.5_amd64.deb
+   ```
 
 1. Copy the reviewed files from this folder:
 
@@ -25,14 +34,16 @@ Needs Docker with Compose, `curl`, `python3` and `flock`; Ubuntu ships all but D
    - `HUB_PROFILES` — Compose profiles to start, separated by spaces, for example
      `core services`; add `llm` only once a model file is in `LLM_MODELS_DIR`.
    - `HUB_HEALTH_TIMEOUT` — seconds to wait for health checks, default `180`.
-   - `HUB_BIND_ADDRESS` — `127.0.0.1` or the server's Tailscale address, never `0.0.0.0`.
+   - `HUB_BIND_ADDRESS` — `127.0.0.1` or the server's Tailscale address; `check-compose.py`
+     refuses every other address.
    - every other key of `.env.example`, see `../README.md`. Generate each password with
      `openssl rand -hex 32` straight into the file; never print it.
 
 3. Start: `systemctl daemon-reload && systemctl enable --now hub-deploy.timer`.
 
 Nothing here touches nginx, PHP, MariaDB or ports 80 and 443: `check-compose.py` refuses a start
-that would publish on 80, 443 or every address.
+that would publish on 80, 443 or any address other than loopback and Tailscale
+(`100.64.0.0/10`, `fd7a:115c:a1e0::/48`).
 
 ## Images must be public
 
@@ -47,6 +58,8 @@ yet` and keeps the running commit.
   `rollback: <failed sha> failed health checks, running <good sha>`.
 - State in `/var/lib/personal-web-hub` (root, `0700`): `current` holds the running commit,
   `failed` the commits never to try again, `releases/<sha>` the running commit's Compose files.
+- `image … has no valid signature from ci.yml on main` means the tag in GHCR does not hold what
+  `images` signed for that commit. Nothing starts; the running commit stays. Look before you act.
 - Try a failed commit again: delete its line from `failed`; the next run picks it up.
 - Exit codes: `0` nothing to do or deployed; `1` a failed deploy, a rollback, or a server
   setting that breaks a limit (the commit is not marked failed then; fix `hub.env`).

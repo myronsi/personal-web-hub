@@ -7,6 +7,7 @@ PROJECT = "personal-web-hub"
 MIB = 1024**2
 MEMORY_BUDGET = 6 * 1024**3
 SITE_PORTS = {"80", "443"}
+TAILNET = [ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48")]
 
 config = json.load(sys.stdin)
 problems = []
@@ -26,7 +27,8 @@ for name, service in sorted(config["services"].items()):
     for port in service.get("ports", []):
         published = str(port.get("published", ""))
         host_ip = port.get("host_ip", "")
-        if not host_ip or ipaddress.ip_address(host_ip.strip("[]")).is_unspecified:
+        address = ipaddress.ip_address(host_ip.strip("[]")) if host_ip else None
+        if not (address and (address.is_loopback or any(address in net for net in TAILNET))):
             problems.append(
                 f"{name} publishes {published} on {host_ip or 'every address'}: bind it to 127.0.0.1 or the Tailscale address"
             )

@@ -6,6 +6,7 @@ env_file="${HUB_ENV_FILE:-/etc/personal-web-hub/hub.env}"
 api="${HUB_GITHUB_API:-https://api.github.com}"
 health_timeout="${HUB_HEALTH_TIMEOUT:-180}"
 project=personal-web-hub
+identity="https://github.com/$HUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/main"
 state="$STATE_DIRECTORY"
 
 exec 9>"$state/lock"
@@ -57,7 +58,7 @@ compose() {
 }
 
 start() {
-  compose "$1" up -d --no-build --remove-orphans --wait --wait-timeout "$health_timeout"
+  compose "$1" up -d --no-build --pull never --remove-orphans --wait --wait-timeout "$health_timeout"
 }
 
 remove_old() {
@@ -102,7 +103,22 @@ if ! HUB_IMAGE_TAG="$sha" docker compose -p "$project" --env-file "$env_file" -f
   exit 1
 fi
 
-compose "$sha" pull --quiet || true
+compose "$sha" pull --quiet --ignore-buildable || true
+for image in $(compose "$sha" config --images | grep ":$sha\$" || true); do
+  if ! docker pull -q "$image" >/dev/null 2>&1; then
+    rm -rf "$release"
+    echo "image $image not available yet, trying again at the next run"
+    exit 0
+  fi
+  digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | grep -m1 "^${image%:*}@" || true)"
+  if [ -z "$digest" ] || ! cosign verify --certificate-identity "$identity" \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate-github-workflow-trigger push --certificate-github-workflow-sha "$sha" "$digest" >/dev/null 2>&1; then
+    rm -rf "$release"
+    echo "image $image has no valid signature from ci.yml on main for $sha, nothing started"
+    exit 1
+  fi
+done
 for image in $(compose "$sha" config --images); do
   if ! docker image inspect "$image" >/dev/null 2>&1; then
     rm -rf "$release"

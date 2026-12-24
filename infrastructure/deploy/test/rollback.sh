@@ -11,6 +11,9 @@ good=$(printf 'a%.0s' {1..40})
 bad=$(printf 'b%.0s' {1..40})
 missing=$(printf 'c%.0s' {1..40})
 escaping=$(printf 'd%.0s' {1..40})
+other_branch=$(printf 'e%.0s' {1..40})
+unsigned=$(printf 'f%.0s' {1..40})
+identity_main="https://github.com/$repo/.github/workflows/ci.yml@refs/heads/main"
 
 if [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ]; then
   echo "containers of project $project exist; refusing to touch them"
@@ -27,7 +30,7 @@ cleanup() {
   docker ps -aq --filter "label=com.docker.compose.project=$project" | xargs -r docker rm -f >/dev/null
   docker network rm "${project}_edge" >/dev/null 2>&1 || true
   docker rm -f -v "$registry_name" >/dev/null 2>&1 || true
-  for sha in "$good" "$bad"; do docker rmi "${registry:-none}/hub-test:$sha" >/dev/null 2>&1 || true; done
+  for sha in "$good" "$bad" "$other_branch" "$unsigned"; do docker rmi "${registry:-none}/hub-test:$sha" >/dev/null 2>&1 || true; done
   [ -z "$server_pid" ] || kill "$server_pid" 2>/dev/null || true
   rm -rf "$work"
 }
@@ -43,8 +46,36 @@ docker run -d -q --name "$registry_name" -p 127.0.0.1::5000 "$registry_image" >/
 registry="127.0.0.1:$(docker port "$registry_name" 5000/tcp | head -n 1 | sed 's/.*://')"
 printf 'FROM %s\nRUN touch /healthy\n' "$busybox" | docker build -q -t "$registry/hub-test:$good" - >/dev/null
 printf 'FROM %s\n' "$busybox" | docker build -q -t "$registry/hub-test:$bad" - >/dev/null
-docker push -q "$registry/hub-test:$good" >/dev/null
-docker push -q "$registry/hub-test:$bad" >/dev/null
+printf 'FROM %s\nRUN touch /healthy /unsigned\n' "$busybox" | docker build -q -t "$registry/hub-test:$unsigned" - >/dev/null
+docker tag "$registry/hub-test:$good" "$registry/hub-test:$other_branch"
+for sha in "$good" "$bad" "$other_branch" "$unsigned"; do docker push -q "$registry/hub-test:$sha" >/dev/null; done
+
+digest_of() {
+  docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$registry/hub-test:$1" | grep -m1 "^$registry/hub-test@" | sed 's/.*@//'
+}
+
+{
+  echo "$(digest_of "$good") $identity_main $good"
+  echo "$(digest_of "$bad") $identity_main $bad"
+  echo "$(digest_of "$other_branch") https://github.com/$repo/.github/workflows/ci.yml@refs/heads/feature $other_branch"
+} >"$work/signatures"
+
+mkdir -p "$work/bin"
+cat >"$work/bin/cosign" <<'COSIGN'
+#!/usr/bin/env bash
+set -euo pipefail
+[ "$1" = verify ] || exit 2
+shift
+declare -A flag
+while [ $# -gt 1 ]; do
+  flag["$1"]="$2"
+  shift 2
+done
+[ "${flag[--certificate-oidc-issuer]:-}" = https://token.actions.githubusercontent.com ] || exit 1
+[ "${flag[--certificate-github-workflow-trigger]:-}" = push ] || exit 1
+grep -qxF "${1#*@} ${flag[--certificate-identity]:-} ${flag[--certificate-github-workflow-sha]:-}" "$HUB_TEST_SIGNATURES"
+COSIGN
+chmod +x "$work/bin/cosign"
 
 release() {
   local sha="$1" src="$work/src/example-hub-$1"
@@ -61,7 +92,7 @@ green() {
     "$1" "${2:-main}" "${3:-push}" "${4:-$repo}" >"$api/repos/$repo/actions/workflows/ci.yml/runs"
 }
 
-for sha in "$good" "$bad" "$missing"; do release "$sha"; done
+for sha in "$good" "$bad" "$missing" "$other_branch" "$unsigned"; do release "$sha"; done
 release "$escaping" escaping
 printf 'HUB_TEST_REGISTRY=%s\n' "$registry" >"$work/hub.env"
 mkdir -p "$work/state"
@@ -75,7 +106,7 @@ for _ in $(seq 50); do
 done
 
 run_deploy() {
-  STATE_DIRECTORY="$work/state" HUB_REPOSITORY="$repo" HUB_PROFILES="core services" \
+  PATH="$work/bin:$PATH" HUB_TEST_SIGNATURES="$work/signatures" STATE_DIRECTORY="$work/state" HUB_REPOSITORY="$repo" HUB_PROFILES="core services" \
     HUB_HEALTH_TIMEOUT=60 HUB_ENV_FILE="$work/hub.env" HUB_GITHUB_API="http://127.0.0.1:$port" \
     bash "$deploy" >"$work/out" 2>&1
 }
@@ -109,6 +140,15 @@ run_deploy || fail "next run after rollback: exited $?"
 green "$missing"
 run_deploy || fail "missing image: exited $?"
 ! grep -qx "$missing" "$work/state/failed" || fail "missing image: marked failed"
+
+for sha in "$other_branch" "$unsigned"; do
+  green "$sha"
+  before="$(started_at)"
+  if run_deploy; then fail "no valid signature for $sha: deploy exited 0"; fi
+  grep -qx "image $registry/hub-test:$sha has no valid signature from ci.yml on main for $sha, nothing started" "$work/out" ||
+    fail "no valid signature for $sha: no refusal line"
+  [ "$(started_at)" = "$before" ] || fail "no valid signature for $sha: the container was restarted"
+done
 
 for answer in "../../../etc/passwd main push $repo" "$good develop push $repo" "$good main pull_request $repo" "$good main push other/repo" "${good:0:39} main push $repo"; do
   read -r sha branch event full_name <<<"$answer"
