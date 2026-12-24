@@ -4,6 +4,11 @@ export const API_VERSION = 'v1';
 
 export type ApiPath = `/${string}`;
 
+export interface ApiRoute {
+  readonly method: 'get' | 'post' | 'patch' | 'put' | 'delete';
+  readonly path: ApiPath;
+}
+
 export function apiPath(path: ApiPath, version: string = API_VERSION): ApiPath {
   return `/${version}${path}`;
 }
