@@ -229,7 +229,7 @@ describe.skipIf(!inject('dockerAvailable'))('records notes on real Postgres', ()
     expect((await api('post', '/v1/records', both, body)).status).toBe(401);
   });
 
-  it('ignores an acting user smuggled into a user identity', async () => {
+  it('user token with act claim: act ignored, owner is the token user', async () => {
     const assertion = await new SignJWT({ kind: 'user', did: 'device-1', act: { sub: 'user-b' } })
       .setProtectedHeader({ alg: TOKEN_ALGORITHM, kid: 'auth', typ: 'JWT' })
       .setIssuer('auth')
