@@ -30,8 +30,11 @@ export async function migrate(config: ServiceConfig, migrationsDir?: string): Pr
   }
 }
 
+export const JSON_BODY_LIMIT_BYTES = 256 * 1024;
+
 export function configureApp(app: INestApplication): void {
   const express = app as NestExpressApplication;
+  express.useBodyParser('json', { limit: JSON_BODY_LIMIT_BYTES });
   express.disable('x-powered-by');
   express.set('trust proxy', false);
   express.enableShutdownHooks();

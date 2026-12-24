@@ -9,6 +9,7 @@ import { AppModule } from '../example/src/app.module.js';
 import { buildOpenApi } from '../example/src/openapi.js';
 import {
   configureApp,
+  JSON_BODY_LIMIT_BYTES,
   DATABASE,
   EVENT_BUS,
   EventConsumer,
@@ -96,6 +97,22 @@ describe('example service over HTTP', () => {
       instance: '/v1/records',
     });
     expect(response.body.requestId).toBe(response.headers['x-request-id']);
+  });
+
+  it('parses JSON bodies up to 256 KiB and answers 413 above', async () => {
+    const bodyOfBytes = (bytes: number) => {
+      const frame = '{"type":"note","title":""}';
+      return `{"type":"note","title":"${'x'.repeat(bytes - frame.length)}"}`;
+    };
+    const send = (body: string) =>
+      request(app.getHttpServer())
+        .post('/v1/records')
+        .set({ ...user, 'content-type': 'application/json' })
+        .send(body);
+    expect((await send(bodyOfBytes(JSON_BODY_LIMIT_BYTES))).status).toBe(400);
+    const tooLarge = await send(bodyOfBytes(JSON_BODY_LIMIT_BYTES + 1));
+    expect(tooLarge.status).toBe(413);
+    expect(tooLarge.headers['content-type']).toMatch(/^application\/problem\+json/);
   });
 
   it('rejects user headers without a valid assertion, or that do not match it', async () => {
