@@ -4,11 +4,16 @@ import { describe, expect, it } from 'vitest';
 import {
   createLogger,
   getRequestContext,
+  OutboxRelay,
+  PinoNestLogger,
   propagationHeaders,
   resolveRequestId,
   resolveTraceparent,
+  runHealthChecks,
   runWithRequestContext,
+  type OutboxStore,
 } from '../src/index.js';
+import { PgliteDatabase } from '../src/testing/pglite.js';
 
 function capture() {
   const lines: Record<string, unknown>[] = [];
@@ -54,6 +59,84 @@ describe('request context', () => {
 });
 
 describe('logger', () => {
+  it('keeps the row data of a database error out of the log', async () => {
+    const marker = 'invented-marker-7f3a';
+    const db = await PgliteDatabase.create('records');
+    await db.query('CREATE TABLE titles (title text PRIMARY KEY)');
+    await db.query('INSERT INTO titles VALUES ($1)', [marker]);
+    const fail = (text: string, value: string) =>
+      db.query(text, [value]).then(
+        () => expect.fail('the query had to fail'),
+        (error: unknown) => error as Error & { detail?: string; where?: string },
+      );
+    const duplicate = await fail('INSERT INTO titles VALUES ($1)', marker);
+    const badJson = await fail('SELECT $1::text::json', `{"note": "${marker}"`);
+    const badUuid = await fail('SELECT $1::uuid', `${marker} "${marker}`);
+    const missingTable = await db
+      .query('SELECT * FROM missing_table')
+      .catch((error: unknown) => error);
+    await db.close();
+    expect(duplicate.detail).toContain(marker);
+    expect(badJson.where).toContain(marker);
+
+    const { lines, stream } = capture();
+    const logger = createLogger({ service: 'records', destination: stream });
+    for (const error of [duplicate, badJson]) {
+      logger.error({ err: error }, 'unhandled error');
+      logger.error(error);
+      const copied = Object.assign({}, error, { message: error.message, queue: 'jobs' });
+      logger.error({ err: copied }, 'pg-boss error');
+    }
+    logger.error({ err: new Error('plain') }, 'unhandled error');
+
+    expect(JSON.stringify(lines)).not.toContain(marker);
+    expect(Object.keys(lines[0]?.['err'] as object).sort()).toEqual([
+      'code',
+      'message',
+      'routine',
+      'severity',
+    ]);
+    expect(lines[0]).toMatchObject({ err: { code: '23505', severity: 'ERROR' } });
+    expect(lines.at(-1)).toHaveProperty('err.stack');
+
+    const quoted = capture();
+    const quoting = createLogger({ service: 'records', destination: quoted.stream });
+    quoting.error({ err: badUuid }, 'unhandled error');
+    quoting.error(badUuid);
+    quoting.error({ err: badUuid });
+    new PinoNestLogger(quoting).error(badUuid);
+    await runHealthChecks([{ name: 'typed', check: () => Promise.reject(badUuid) }], {
+      service: 'records',
+      version: 'test',
+      logger: quoting,
+    });
+    const row = { id: 'event-1', type: 'records.record.updated', attempts: 0 };
+    const store = {
+      withPendingBatch: (_limit: number, work: (batch: object) => Promise<unknown>) =>
+        work({ rows: [row], markSent: () => undefined, markFailed: () => undefined }),
+    } as unknown as OutboxStore;
+    await new OutboxRelay(store, { publish: () => Promise.reject(badUuid) }, quoting).relayOnce();
+
+    const redacted = 'invalid input syntax for type uuid: "[redacted]"';
+    expect(JSON.stringify(quoted.lines)).not.toContain(marker);
+    expect(quoted.lines).toHaveLength(6);
+    for (const line of quoted.lines) {
+      expect(line).toMatchObject({ err: { code: '22P02', message: redacted } });
+    }
+    expect(quoted.lines.slice(1, 4).map((line) => line['msg'])).toEqual([
+      redacted,
+      redacted,
+      redacted,
+    ]);
+
+    quoting.error(missingTable as Error);
+    const missing = 'relation "missing_table" does not exist';
+    expect(quoted.lines.at(-1)).toMatchObject({
+      msg: missing,
+      err: { code: '42P01', message: missing },
+    });
+  });
+
   it('writes JSON lines with service, level and the request id', () => {
     const { lines, stream } = capture();
     const logger = createLogger({ service: 'records', destination: stream });

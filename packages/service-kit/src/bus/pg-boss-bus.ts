@@ -6,6 +6,7 @@ import {
   type EventSubscriptionMap,
 } from '@hub/contracts';
 import { PgBoss, type ConstructorOptions, type JobWithMetadata, type Queue } from 'pg-boss';
+import { connectionLostListener } from '../db/database.js';
 import type { Logger } from '../logging/logger.js';
 import {
   deadLetterQueueName,
@@ -88,7 +89,12 @@ export class PgBossBus implements EventBus, JobScheduler {
         ...options.bossOptions,
       });
     }
+    const connectionLost = connectionLostListener(options.logger);
     this.boss.on('error', (error) => {
+      if ('client' in error) {
+        connectionLost(error);
+        return;
+      }
       options.logger.error({ err: error }, 'pg-boss error');
     });
   }

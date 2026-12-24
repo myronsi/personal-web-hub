@@ -107,12 +107,14 @@ describe('example service over HTTP', () => {
     const send = (body: string) =>
       request(app.getHttpServer())
         .post('/v1/records')
-        .set({ ...user, 'content-type': 'application/json' })
+        .set({ ...user, 'content-type': 'application/json', 'x-request-id': 'req-413' })
         .send(body);
     expect((await send(bodyOfBytes(JSON_BODY_LIMIT_BYTES))).status).toBe(400);
     const tooLarge = await send(bodyOfBytes(JSON_BODY_LIMIT_BYTES + 1));
     expect(tooLarge.status).toBe(413);
     expect(tooLarge.headers['content-type']).toMatch(/^application\/problem\+json/);
+    expect(tooLarge.body.requestId).toBe('req-413');
+    expect(tooLarge.headers['x-request-id']).toBe('req-413');
   });
 
   it('rejects user headers without a valid assertion, or that do not match it', async () => {

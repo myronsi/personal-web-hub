@@ -12,6 +12,7 @@ export async function migrate(config: ServiceConfig, migrationsDir?: string): Pr
   const db = new PgDatabase({
     connectionString: config.database.url,
     schema: config.database.schema,
+    logger,
     max: 1,
   });
   try {

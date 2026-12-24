@@ -127,7 +127,10 @@ and inside a request or event handler also `requestId` and `traceId`, so a reque
 followed across services with `docker compose logs | grep <id>`. Authorization and cookie
 headers, `x-hub-identity` and `set-cookie` are redacted, and so is any key named `password`,
 `passphrase`, `token`, `accessToken`, `refreshToken`, `secret`, `privateJwk`, `authorization`,
-`cookie` or `apiKey` at any depth (`censorSensitive`). `PinoNestLogger` makes Nest's own logs JSON lines too.
+`cookie` or `apiKey` at any depth (`censorSensitive`). A database error logged under `err` keeps
+only `code`, `message`, `routine` and `severity`, because `detail`, `where` and the query values
+can hold row data. For a data exception (SQLSTATE class 22) the quoted part of `message`, which is
+the rejected value, is replaced with `[redacted]`. `PinoNestLogger` makes Nest's own logs JSON lines too.
 
 ## Database and migrations (ADR 033)
 
@@ -135,7 +138,9 @@ headers, `x-hub-identity` and `set-cookie` are redacted, and so is any key named
   `Database.transaction(fn)` hands out a `Queryable` bound to one transaction: write the domain
   change and `outbox.enqueue(tx, …)` through the same `tx`.
 - `PgDatabase` — node-postgres pool whose connections use `search_path = <schema>, extensions`,
-  so the service addresses its own tables unqualified and can use the pgvector type.
+  so the service addresses its own tables unqualified and can use the pgvector type. It needs a
+  `logger`: a lost connection (a Postgres restart) is one `warn` line with the error code, requests
+  fail until the database is back, and the service keeps running.
 - Migrations: `loadMigrations(dir)` reads `NNNN_name.sql` ordered by name; a migration's id is
   its file name without `.sql`. `runMigrations({ db, migrations: [...serviceKitMigrations,
 ...own], log? })` applies pending ones in one transaction under an advisory lock (safe when
