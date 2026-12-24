@@ -164,6 +164,7 @@ Variables the service blocks add to `.env` (and to `.env.example`, empty):
 | `<SERVICE>_JWT_PRIVATE_JWK`           | The service's Ed25519 private key, one line of JSON, from `pnpm --filter @hub/service-kit keygen <service>`. |
 | `HUB_TRUSTED_JWKS`                    | Public keys of all services: `{"auth":{…},"ai":{…},"records":{…},"notifications":{…}}`.                      |
 | `LOG_LEVEL`                           | Default `info`.                                                                                              |
+| `DATABASE_CONNECT_TIMEOUT_MS`         | How long a service waits for a database connection; default `3000`.                                          |
 | `HUB_VERSION`                         | Reported by `/healthz` as `SERVICE_VERSION`; default `dev`.                                                  |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | ai only.                                                                                                     |
 

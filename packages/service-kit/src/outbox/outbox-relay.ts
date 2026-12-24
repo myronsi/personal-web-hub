@@ -1,4 +1,5 @@
 import type { EventEnvelope } from '@hub/contracts';
+import { connectionFailureCode, isServerError, redactedMessage } from '../db/errors.js';
 import type { Logger } from '../logging/logger.js';
 import type { OutboxStore } from './outbox-store.js';
 
@@ -34,6 +35,8 @@ export class OutboxRelay {
   private running = false;
   private active: Promise<void> | undefined;
   private lastPurge = 0;
+  private publishFailureLogged = false;
+  private pollFailureLogged = false;
 
   constructor(
     private readonly store: OutboxStore,
@@ -62,6 +65,7 @@ export class OutboxRelay {
           await this.publisher.publish(row.payload);
           await batch.markSent(row.id);
           sent += 1;
+          this.publishFailureLogged = false;
         } catch (error) {
           failed += 1;
           const attempt = row.attempts + 1;
@@ -71,9 +75,13 @@ export class OutboxRelay {
             this.options.retryMaxMs,
             this.options.random,
           );
-          const message = error instanceof Error ? error.message : String(error);
+          const raw = error instanceof Error ? error.message : String(error);
+          const message = isServerError(error) ? (redactedMessage(error) ?? raw) : raw;
           await batch.markFailed(row.id, message, new Date(this.options.now().getTime() + delay));
-          this.logger.warn(
+          const unavailable = connectionFailureCode(error) !== undefined;
+          const level = unavailable || this.publishFailureLogged ? 'debug' : 'warn';
+          this.publishFailureLogged ||= !unavailable;
+          this.logger[level](
             { eventId: row.id, type: row.type, attempt, retryInMs: delay, err: error },
             'outbox publish failed',
           );
@@ -117,6 +125,7 @@ export class OutboxRelay {
     let next = this.options.pollIntervalMs;
     try {
       const { sent, failed } = await this.relayOnce();
+      this.pollFailureLogged = false;
       if (sent + failed >= this.options.batchSize) {
         next = 0;
       }
@@ -128,7 +137,10 @@ export class OutboxRelay {
         }
       }
     } catch (error) {
-      this.logger.error({ err: error }, 'outbox relay iteration failed');
+      const unavailable = connectionFailureCode(error) !== undefined;
+      const level = unavailable || this.pollFailureLogged ? 'debug' : 'error';
+      this.pollFailureLogged ||= !unavailable;
+      this.logger[level]({ err: error }, 'outbox relay iteration failed');
     }
     if (this.running) {
       this.schedule(next);

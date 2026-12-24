@@ -24,6 +24,7 @@ import {
   PgDatabase,
   PgOutboxStore,
   runMigrations,
+  type PgDatabaseOptions,
   ServiceKitModule,
   serviceKitMigrations,
 } from '../../src/index.js';
@@ -105,12 +106,16 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
     await container?.stop();
   });
 
-  function serviceDb(service: keyof typeof SERVICES): PgDatabase {
+  function serviceDb(
+    service: keyof typeof SERVICES,
+    options: Partial<PgDatabaseOptions> = {},
+  ): PgDatabase {
     const db = new PgDatabase({
       connectionString: url(`svc_${service}`, SERVICES[service]),
       schema: service,
       logger: silent,
       max: 2,
+      ...options,
     });
     opened.push(db);
     return db;
@@ -230,6 +235,30 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
     expect(uncaught).toEqual([]);
   });
 
+  it('a query waiting for a busy pool fails within the connection timeout', async () => {
+    const records = serviceDb('records', { max: 1, connectTimeoutMs: 300 });
+    let release: () => void = () => undefined;
+    let holder: Promise<void> | undefined;
+    await new Promise<void>((entered) => {
+      holder = records.transaction(
+        () =>
+          new Promise<void>((resolve) => {
+            release = resolve;
+            entered();
+          }),
+      );
+    });
+
+    const started = Date.now();
+    await expect(records.query('SELECT 1')).rejects.toMatchObject({
+      name: 'DatabaseUnavailableError',
+      code: 'ETIMEDOUT',
+    });
+    expect(Date.now() - started).toBeLessThan(2000);
+    release();
+    await holder;
+  });
+
   it('a running service survives a Postgres restart', async () => {
     const uncaught = recordUncaughtErrors();
     const { config } = await createTestConfig('records', {
@@ -262,14 +291,27 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
 
     const runtime = await getContainerRuntimeClient();
     const postgres = runtime.container.getById(container!.getId());
+    const beforeStop = lines.length;
     await postgres.stop();
-    await health().expect(503);
+    for (let check = 0; check < 3; check += 1) {
+      await health().expect(503);
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+    }
     await postgres.start();
     await expect
       .poll(async () => (await health()).status, { timeout: 60_000, interval: 500 })
       .toBe(200);
 
     expect(uncaught).toEqual([]);
+    const outage = lines
+      .slice(beforeStop)
+      .filter((line) => line['msg'] !== 'database connection lost');
+    expect(outage.map((line) => line['msg'])).toEqual([
+      'health check failed',
+      'health checks recovered',
+    ]);
+    expect(JSON.stringify(outage)).not.toContain('stack');
+    expect(JSON.stringify(outage)).not.toContain(container!.getHost());
     const lost = lines.filter((line) => line['msg'] === 'database connection lost');
     expect(lost.length).toBeGreaterThan(0);
     for (const line of lost) {

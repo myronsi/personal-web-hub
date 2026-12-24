@@ -11,6 +11,7 @@ export * from './config/config.js';
 export * from './consumer/event-consumer.js';
 export * from './context/request-context.js';
 export * from './db/database.js';
+export * from './db/errors.js';
 export * from './db/kit-migrations.js';
 export * from './db/migrations.js';
 export * from './health/health.js';

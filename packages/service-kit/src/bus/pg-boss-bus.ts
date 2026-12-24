@@ -6,7 +6,8 @@ import {
   type EventSubscriptionMap,
 } from '@hub/contracts';
 import { PgBoss, type ConstructorOptions, type JobWithMetadata, type Queue } from 'pg-boss';
-import { connectionLostListener } from '../db/database.js';
+import { connectionLostListener, DEFAULT_CONNECT_TIMEOUT_MS } from '../db/database.js';
+import { connectionFailureCode, reachDatabase } from '../db/errors.js';
 import type { Logger } from '../logging/logger.js';
 import {
   deadLetterQueueName,
@@ -33,6 +34,7 @@ export interface PgBossBusOptions {
   bossOptions?: Partial<ConstructorOptions>;
   subscriptions?: EventSubscriptionMap;
   poolSize?: number;
+  connectTimeoutMs?: number | undefined;
   now?: () => Date;
 }
 
@@ -86,6 +88,7 @@ export class PgBossBus implements EventBus, JobScheduler {
         application_name: `${options.service}-bus`,
         createSchema: false,
         max: options.poolSize ?? DEFAULT_BUS_POOL_SIZE,
+        connectionTimeoutMillis: options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS,
         ...options.bossOptions,
       });
     }
@@ -95,7 +98,8 @@ export class PgBossBus implements EventBus, JobScheduler {
         connectionLost(error);
         return;
       }
-      options.logger.error({ err: error }, 'pg-boss error');
+      const level = connectionFailureCode(error) ? 'debug' : 'error';
+      options.logger[level]({ err: error }, 'pg-boss error');
     });
   }
 
@@ -164,7 +168,7 @@ export class PgBossBus implements EventBus, JobScheduler {
   }
 
   private async waitingJobs(name: string): Promise<JobWithMetadata[]> {
-    return this.boss.findJobs(name, { queued: true, limit: MAX_COUNTED_JOBS });
+    return reachDatabase(this.boss.findJobs(name, { queued: true, limit: MAX_COUNTED_JOBS }));
   }
 
   async queueSnapshot(): Promise<QueueSnapshot> {
@@ -193,7 +197,7 @@ export class PgBossBus implements EventBus, JobScheduler {
   private async jobQueue(job: string): Promise<string> {
     const name = jobQueueName(this.options.service, job);
     if (!this.ownQueues.has(name)) {
-      await this.boss.createQueue(name, jobQueueOptions(this.options.service));
+      await reachDatabase(this.boss.createQueue(name, jobQueueOptions(this.options.service)));
       this.ownQueues.add(name);
     }
     return name;
@@ -206,20 +210,17 @@ export class PgBossBus implements EventBus, JobScheduler {
       ...(options.retryLimit !== undefined ? { retryLimit: options.retryLimit } : {}),
     };
     if (options.singletonKey === undefined) {
-      return this.boss.send(name, data, timing);
+      return reachDatabase(this.boss.send(name, data, timing));
     }
-    const result = await this.boss.upsert(name, data, {
-      ...timing,
-      singletonKey: options.singletonKey,
-    });
+    const result = await reachDatabase(
+      this.boss.upsert(name, data, { ...timing, singletonKey: options.singletonKey }),
+    );
     if (result.jobs[0]) {
       return result.jobs[0];
     }
-    const [waiting] = await this.boss.findJobs(name, {
-      key: options.singletonKey,
-      queued: true,
-      limit: 1,
-    });
+    const [waiting] = await reachDatabase(
+      this.boss.findJobs(name, { key: options.singletonKey, queued: true, limit: 1 }),
+    );
     return waiting?.id ?? null;
   }
 
@@ -230,14 +231,16 @@ export class PgBossBus implements EventBus, JobScheduler {
     options: JobScheduleOptions = {},
   ): Promise<void> {
     const name = await this.jobQueue(job);
-    await this.boss.schedule(name, cron, data ?? null, {
-      ...(options.tz !== undefined ? { tz: options.tz } : {}),
-      ...(options.key !== undefined ? { key: options.key } : {}),
-    });
+    await reachDatabase(
+      this.boss.schedule(name, cron, data ?? null, {
+        ...(options.tz !== undefined ? { tz: options.tz } : {}),
+        ...(options.key !== undefined ? { key: options.key } : {}),
+      }),
+    );
   }
 
   async unschedule(job: string, key?: string): Promise<void> {
-    await this.boss.unschedule(jobQueueName(this.options.service, job), key);
+    await reachDatabase(this.boss.unschedule(jobQueueName(this.options.service, job), key));
   }
 
   async work<TData extends object>(
@@ -258,18 +261,19 @@ export class PgBossBus implements EventBus, JobScheduler {
   }
 
   async cancel(job: string, id: string): Promise<void> {
-    await this.boss.cancel(jobQueueName(this.options.service, job), id);
+    await reachDatabase(this.boss.cancel(jobQueueName(this.options.service, job), id));
   }
 
   async getQueueStats(job: string): Promise<JobQueueStats> {
     const name = jobQueueName(this.options.service, job);
-    if (!(await this.boss.getQueue(name))) {
+    if (!(await reachDatabase(this.boss.getQueue(name)))) {
       return { queued: 0, active: 0, deferred: 0, failed: 0 };
     }
     const now = this.now();
     const waiting = await this.waitingJobs(name);
     const inState = async (state: 'active' | 'failed') =>
-      (await this.boss.findJobs(name, { where: { state }, limit: MAX_COUNTED_JOBS })).length;
+      (await reachDatabase(this.boss.findJobs(name, { where: { state }, limit: MAX_COUNTED_JOBS })))
+        .length;
     return {
       queued: waiting.filter((item) => item.startAfter <= now).length,
       active: await inState('active'),

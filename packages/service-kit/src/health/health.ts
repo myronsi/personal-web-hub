@@ -80,7 +80,7 @@ export function queueHealthCheck(
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
-      reject(new Error(`timed out after ${ms} ms`));
+      reject(Object.assign(new Error(`timed out after ${ms} ms`), { code: 'ETIMEDOUT' }));
     }, ms);
     promise.then(resolve, reject).finally(() => {
       clearTimeout(timer);
@@ -94,6 +94,28 @@ export interface RunHealthChecksOptions {
   logger?: Logger;
   timeoutMs?: number;
   now?: () => Date;
+  state?: HealthState;
+}
+
+export interface HealthState {
+  failing: boolean;
+}
+
+function reportTransition(
+  failed: readonly { check: HealthCheck; error: unknown }[],
+  state: HealthState,
+  logger: Logger | undefined,
+): void {
+  if (failed.length > 0 === state.failing) {
+    return;
+  }
+  state.failing = failed.length > 0;
+  if (state.failing) {
+    const checks = failed.map(({ check }) => check.name);
+    logger?.warn({ checks, err: failed[0]?.error }, 'health check failed');
+  } else {
+    logger?.info('health checks recovered');
+  }
 }
 
 export async function runHealthChecks(
@@ -104,12 +126,16 @@ export async function runHealthChecks(
     checks.map(async (check) => {
       try {
         const result = await withTimeout(check.check(), options.timeoutMs ?? 2000);
-        return { check, status: result?.status ?? ('ok' as const), result };
+        return { check, status: result?.status ?? ('ok' as const), result, error: undefined };
       } catch (error) {
-        options.logger?.warn({ check: check.name, err: error }, 'health check failed');
-        return { check, status: 'fail' as const, result: undefined };
+        return { check, status: 'fail' as const, result: undefined, error };
       }
     }),
+  );
+  reportTransition(
+    outcomes.filter(({ status }) => status === 'fail'),
+    options.state ?? { failing: false },
+    options.logger,
   );
   const criticalFailed = outcomes.some(
     ({ check, status }) => status === 'fail' && check.critical !== false,
@@ -135,6 +161,8 @@ export async function runHealthChecks(
 
 @Controller()
 export class HealthController {
+  private readonly state: HealthState = { failing: false };
+
   constructor(
     @Inject(HEALTH_CHECKS) private readonly checks: HealthCheck[],
     @Inject(SERVICE_CONFIG) private readonly config: ServiceConfig,
@@ -148,6 +176,7 @@ export class HealthController {
       service: this.config.service,
       version: this.config.version,
       logger: this.logger,
+      state: this.state,
     });
     response.status(healthHttpStatus(report.status)).setHeader('cache-control', 'no-store');
     return report;

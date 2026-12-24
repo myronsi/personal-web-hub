@@ -1,4 +1,4 @@
-import { HEADERS } from '@hub/contracts';
+import { HEADERS, PATHS } from '@hub/contracts';
 import { Inject, Injectable, type NestMiddleware } from '@nestjs/common';
 import type { NextFunction, Request, Response } from 'express';
 import {
@@ -23,7 +23,13 @@ export class RequestContextMiddleware implements NestMiddleware {
       response.on('finish', () => {
         const durationMs = Number(process.hrtime.bigint() - started) / 1e6;
         const level =
-          response.statusCode >= 500 ? 'error' : response.statusCode >= 400 ? 'warn' : 'info';
+          request.path === PATHS.healthz
+            ? 'debug'
+            : response.statusCode >= 500
+              ? 'error'
+              : response.statusCode >= 400
+                ? 'warn'
+                : 'info';
         this.logger[level](
           {
             method: request.method,
