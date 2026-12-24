@@ -195,19 +195,25 @@ Third-party images are pinned by digest (ADR 037). The digest is the image index
 the registry (`docker buildx imagetools inspect <image>`), the same one `docker compose pull`
 records. An update changes tag and digest in one commit.
 
-### Making a new image public (the owner, once per image)
+### Checking that a new image is public (the owner, once per image)
 
-GitHub creates a package as **private** on its first push, whatever the repository's
-visibility. The server pulls without a token, so after the first `images` run on `main` the
-owner switches each new package to public once. This cannot be undone.
+The server pulls without a token, so every package must be readable anonymously. GitHub's pages
+disagree on the visibility of a new package; in practice `hub-records` was public right after its
+first push from this public repository. So after the first `images` run of a new service, check
+first, without signing in:
+
+```sh
+docker logout ghcr.io && docker pull ghcr.io/myronsi/hub-<service>:<sha>
+```
+
+Only if that pull is refused, switch the package to public by hand. This cannot be undone.
 
 1. github.com → your profile → **Packages** → the package, for example `hub-records`.
 2. **Package settings** (right-hand side).
 3. **Danger Zone** → **Change visibility** → **Public**.
 4. Type the package name and click **I understand the consequences, change package
    visibility**.
-
-Check without signing in: `docker logout ghcr.io && docker pull ghcr.io/myronsi/hub-records:<sha>`.
+5. Run the anonymous `docker pull` again.
 
 ### Limits checked in CI
 

@@ -47,10 +47,10 @@ that would publish on 80, 443 or any address other than loopback and Tailscale
 
 ## Images must be public
 
-GitHub creates each new package as private. The server pulls without a token, so after the first
-`images` run of a new service the owner makes its package public once, as described in
-`../README.md`, "Making a new image public". Until then `hub-deploy` logs `image … not available
-yet` and keeps the running commit.
+The server pulls without a token. After the first `images` run of a new service the owner checks
+with an anonymous `docker pull` that its package is public, and switches it by hand only if the
+pull is refused (`../README.md`, "Checking that a new image is public"). Until the pull works,
+`hub-deploy` logs `image … not available yet` and keeps the running commit.
 
 ## Running it
 
