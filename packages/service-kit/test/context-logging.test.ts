@@ -67,6 +67,7 @@ describe('logger', () => {
       );
     const duplicate = await fail('INSERT INTO titles VALUES ($1)', marker);
     const badJson = await fail('SELECT $1::text::json', `{"note": "${marker}"`);
+    const badUuid = await fail('SELECT $1::uuid', marker);
     await db.close();
     expect(duplicate.detail).toContain(marker);
     expect(badJson.where).toContain(marker);
@@ -90,6 +91,19 @@ describe('logger', () => {
     ]);
     expect(lines[0]).toMatchObject({ err: { code: '23505', severity: 'ERROR' } });
     expect(lines.at(-1)).toHaveProperty('err.stack');
+
+    const quoted = capture();
+    createLogger({ service: 'records', destination: quoted.stream }).error(
+      { err: badUuid },
+      'unhandled error',
+    );
+    expect(quoted.lines[0]?.['err']).toEqual({
+      code: '22P02',
+      message: `invalid input syntax for type uuid: "${marker}"`,
+      routine: expect.any(String),
+      severity: 'ERROR',
+    });
+    expect(JSON.stringify(quoted.lines).split(marker)).toHaveLength(2);
   });
 
   it('writes JSON lines with service, level and the request id', () => {
