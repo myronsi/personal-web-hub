@@ -14,6 +14,7 @@ export async function migrate(config: ServiceConfig, migrationsDir?: string): Pr
     schema: config.database.schema,
     logger,
     max: 1,
+    connectTimeoutMs: config.database.connectTimeoutMs,
   });
   try {
     const own: Migration[] = migrationsDir ? await loadMigrations(migrationsDir) : [];

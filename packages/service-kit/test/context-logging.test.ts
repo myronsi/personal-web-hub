@@ -75,7 +75,9 @@ describe('logger', () => {
     const missingTable = await db
       .query('SELECT * FROM missing_table')
       .catch((error: unknown) => error);
+    const badBytes = await fail(`SELECT convert_from($1::text::bytea, 'UTF8')`, '\\xff');
     await db.close();
+    expect(badBytes.message).toContain('0xff');
     expect(duplicate.detail).toContain(marker);
     expect(badJson.where).toContain(marker);
 
@@ -128,6 +130,11 @@ describe('logger', () => {
       redacted,
       redacted,
     ]);
+
+    const bytes = capture();
+    createLogger({ service: 'records', destination: bytes.stream }).error(badBytes);
+    expect(JSON.stringify(bytes.lines)).not.toContain('0xff');
+    expect(bytes.lines[0]).toMatchObject({ err: { code: '22021' } });
 
     quoting.error(missingTable as Error);
     const missing = 'relation "missing_table" does not exist';

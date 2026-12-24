@@ -262,14 +262,27 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
 
     const runtime = await getContainerRuntimeClient();
     const postgres = runtime.container.getById(container!.getId());
+    const beforeStop = lines.length;
     await postgres.stop();
-    await health().expect(503);
+    for (let check = 0; check < 3; check += 1) {
+      await health().expect(503);
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+    }
     await postgres.start();
     await expect
       .poll(async () => (await health()).status, { timeout: 60_000, interval: 500 })
       .toBe(200);
 
     expect(uncaught).toEqual([]);
+    const outage = lines
+      .slice(beforeStop)
+      .filter((line) => line['msg'] !== 'database connection lost');
+    expect(outage.map((line) => line['msg'])).toEqual([
+      'health check failed',
+      'health checks recovered',
+    ]);
+    expect(JSON.stringify(outage)).not.toContain('stack');
+    expect(JSON.stringify(outage)).not.toContain(container!.getHost());
     const lost = lines.filter((line) => line['msg'] === 'database connection lost');
     expect(lost.length).toBeGreaterThan(0);
     for (const line of lost) {

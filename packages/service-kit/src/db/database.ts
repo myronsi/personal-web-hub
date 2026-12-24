@@ -2,6 +2,9 @@ import { AsyncResource } from 'node:async_hooks';
 import pg from 'pg';
 import { SCHEMA_NAME_PATTERN } from '../config/config.js';
 import type { Logger } from '../logging/logger.js';
+import { reachDatabase } from './errors.js';
+
+export const DEFAULT_CONNECT_TIMEOUT_MS = 3000;
 
 export interface QueryResult<R> {
   rows: R[];
@@ -44,6 +47,7 @@ export interface PgDatabaseOptions {
   applicationName?: string;
   max?: number;
   statementTimeoutMs?: number;
+  connectTimeoutMs?: number | undefined;
 }
 
 export class PgDatabase implements Database {
@@ -54,6 +58,7 @@ export class PgDatabase implements Database {
     this.pool = new pg.Pool({
       connectionString: options.connectionString,
       max: options.max ?? 10,
+      connectionTimeoutMillis: options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS,
       application_name: options.applicationName ?? options.schema,
       options: `-c search_path=${options.schema},extensions -c statement_timeout=${options.statementTimeoutMs ?? 30_000}`,
     });
@@ -71,29 +76,27 @@ export class PgDatabase implements Database {
     text: string,
     params?: readonly unknown[],
   ): Promise<QueryResult<R>> {
-    const result = await this.pool.query<R & pg.QueryResultRow>(
-      text,
-      params as unknown[] | undefined,
+    const result = await reachDatabase(
+      this.pool.query<R & pg.QueryResultRow>(text, params as unknown[] | undefined),
     );
     return { rows: result.rows, rowCount: result.rowCount };
   }
 
   async transaction<T>(fn: (tx: Queryable) => Promise<T>): Promise<T> {
-    const client = await this.pool.connect();
+    const client = await reachDatabase(this.pool.connect());
     const tx: Queryable = {
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-type-parameters -- matches the generic Queryable signature
       query: async <R extends object>(text: string, params?: readonly unknown[]) => {
-        const result = await client.query<R & pg.QueryResultRow>(
-          text,
-          params as unknown[] | undefined,
+        const result = await reachDatabase(
+          client.query<R & pg.QueryResultRow>(text, params as unknown[] | undefined),
         );
         return { rows: result.rows, rowCount: result.rowCount };
       },
     };
     try {
-      await client.query('BEGIN');
+      await reachDatabase(client.query('BEGIN'));
       const result = await fn(tx);
-      await client.query('COMMIT');
+      await reachDatabase(client.query('COMMIT'));
       return result;
     } catch (error) {
       await client.query('ROLLBACK').catch(() => undefined);

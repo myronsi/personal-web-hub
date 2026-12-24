@@ -14,6 +14,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { getRequestContext, resolveRequestId } from '../context/request-context.js';
+import { DatabaseUnavailableError } from '../db/errors.js';
 import type { Logger } from '../logging/logger.js';
 import { LOGGER } from '../nest/tokens.js';
 import { ProblemError } from './problem-error.js';
@@ -30,6 +31,9 @@ const STATUS_TYPES: Record<number, string> = {
 export function toProblem(error: unknown): { problem: ProblemDetails; unexpected: boolean } {
   if (error instanceof ProblemError) {
     return { problem: { ...error.problem }, unexpected: false };
+  }
+  if (error instanceof DatabaseUnavailableError) {
+    return { problem: problem(503, { type: PROBLEM_TYPES.unavailable }), unexpected: false };
   }
   if (error instanceof HttpException) {
     const status = error.getStatus();
@@ -75,7 +79,7 @@ export class ProblemDetailsFilter implements ExceptionFilter {
 
     if (unexpected) {
       this.logger.error({ err: error, status: body.status }, 'unhandled error');
-    } else if (body.status >= 500) {
+    } else if (body.status >= 500 && !(error instanceof DatabaseUnavailableError)) {
       this.logger.error({ status: body.status, type: body.type }, 'request failed');
     }
 

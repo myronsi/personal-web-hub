@@ -27,6 +27,11 @@ describe('loadServiceConfig', () => {
     });
   });
 
+  it('reads the database connection timeout', async () => {
+    const config = loadServiceConfig(await env({ DATABASE_CONNECT_TIMEOUT_MS: '1500' }));
+    expect(config.database.connectTimeoutMs).toBe(1500);
+  });
+
   it('names invalid variables without printing their values', async () => {
     const secretish = 'postgres-url-that-must-not-appear';
     try {

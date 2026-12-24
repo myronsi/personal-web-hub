@@ -30,6 +30,7 @@ export const serviceEnvSchema = z.object({
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
   DATABASE_SCHEMA: z.string().regex(SCHEMA_NAME_PATTERN).optional(),
+  DATABASE_CONNECT_TIMEOUT_MS: z.coerce.number().int().min(100).max(60_000).optional(),
   BUS_DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
   BUS_SCHEMA: z.string().regex(SCHEMA_NAME_PATTERN).default('pgboss'),
   SERVICE_JWT_PRIVATE_JWK: jsonString(JwkSchema.extend({ d: z.string() })),
@@ -45,7 +46,7 @@ export interface ServiceConfig {
   host: string;
   port: number;
   logLevel: ServiceEnv['LOG_LEVEL'];
-  database: { url: string; schema: string };
+  database: { url: string; schema: string; connectTimeoutMs?: number | undefined };
   bus: { url: string; schema: string };
   keys: {
     privateJwk: z.infer<typeof JwkSchema> & { d: string };
@@ -84,7 +85,11 @@ export function loadServiceConfig(
     host: value.HOST,
     port: value.PORT,
     logLevel: value.LOG_LEVEL,
-    database: { url: value.DATABASE_URL, schema },
+    database: {
+      url: value.DATABASE_URL,
+      schema,
+      connectTimeoutMs: value.DATABASE_CONNECT_TIMEOUT_MS,
+    },
     bus: { url: value.BUS_DATABASE_URL, schema: value.BUS_SCHEMA },
     keys: { privateJwk: value.SERVICE_JWT_PRIVATE_JWK, trusted: value.HUB_TRUSTED_JWKS },
   };

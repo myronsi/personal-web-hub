@@ -141,6 +141,11 @@ the rejected value, is replaced with `[redacted]`. `PinoNestLogger` makes Nest's
   so the service addresses its own tables unqualified and can use the pgvector type. It needs a
   `logger`: a lost connection (a Postgres restart) is one `warn` line with the error code, requests
   fail until the database is back, and the service keeps running.
+  A connection attempt, or the wait for a free connection, is given up after
+  `DATABASE_CONNECT_TIMEOUT_MS` (default 3000, also used by the pg-boss pool). Connection failures
+  become `DatabaseUnavailableError`, answered with `503`, and are logged as a code and `connection
+failed`, without host or stack. `/healthz` logs one line when it starts failing and one when it
+  recovers; its requests are logged at `debug`.
 - Migrations: `loadMigrations(dir)` reads `NNNN_name.sql` ordered by name; a migration's id is
   its file name without `.sql`. `runMigrations({ db, migrations: [...serviceKitMigrations,
 ...own], log? })` applies pending ones in one transaction under an advisory lock (safe when

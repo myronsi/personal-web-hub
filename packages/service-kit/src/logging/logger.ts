@@ -1,6 +1,12 @@
 import type { LoggerService } from '@nestjs/common';
 import { pino, type DestinationStream, type Logger, type LoggerOptions } from 'pino';
 import { getRequestContext } from '../context/request-context.js';
+import {
+  CONNECTION_FAILED,
+  connectionFailureCode,
+  isServerError,
+  redactedMessage,
+} from '../db/errors.js';
 
 export type { Logger };
 
@@ -55,27 +61,20 @@ export function censorSensitive(value: unknown, depth = 0): unknown {
   );
 }
 
-interface DatabaseError {
-  severity: string;
-  code?: string;
-  message?: string;
-  routine?: string;
-}
-
-function isDatabaseError(value: unknown): value is DatabaseError {
-  return typeof value === 'object' && value !== null && 'severity' in value;
-}
-
-function safeMessage({ code, message }: DatabaseError): string | undefined {
-  return code?.startsWith('22') ? message?.replace(/"[\s\S]*"/, '"[redacted]"') : message;
-}
-
 function serializeError(error: unknown): unknown {
-  if (isDatabaseError(error)) {
+  if (isServerError(error)) {
     const { code, routine, severity } = error;
-    return { code, message: safeMessage(error), routine, severity };
+    return { code, message: redactedMessage(error), routine, severity };
   }
-  return pino.stdSerializers.err(error as Error);
+  const code = connectionFailureCode(error);
+  return code ? { code, message: CONNECTION_FAILED } : pino.stdSerializers.err(error as Error);
+}
+
+function safeMessage(error: unknown): string | undefined {
+  if (isServerError(error)) {
+    return redactedMessage(error);
+  }
+  return connectionFailureCode(error) ? CONNECTION_FAILED : undefined;
 }
 
 export interface CreateLoggerOptions {
@@ -98,8 +97,9 @@ export function createLogger(options: CreateLoggerOptions): Logger {
       logMethod(args, method) {
         const [first, text, ...rest] = args as unknown[];
         const error = first instanceof Error ? first : (first as { err?: unknown } | null)?.err;
-        if (isDatabaseError(error) && (text === undefined || text === error.message)) {
-          method.apply(this, [first as object, safeMessage(error), ...rest]);
+        const safe = safeMessage(error);
+        if (safe !== undefined && (text === undefined || text === (error as Error).message)) {
+          method.apply(this, [first as object, safe, ...rest]);
           return;
         }
         method.apply(this, args);
