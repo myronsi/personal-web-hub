@@ -110,67 +110,15 @@ answers 401 (ADR 031).
 ## Adding a service
 
 A service block goes into `compose.yaml` together with the service's Dockerfile, so the
-file only ever holds configuration that runs. Shared settings for all NestJS services can
-live in an `x-service` anchor next to `x-hardening`:
-
-```yaml
-x-service: &service
-  <<: *hardening
-  profiles: [services]
-  read_only: true
-  tmpfs:
-    - /tmp:size=16m
-  cap_drop: [ALL]
-  user: '1000:1000'
-  mem_limit: 256m
-  depends_on:
-    postgres:
-      condition: service_healthy
-  healthcheck:
-    test:
-      [
-        'CMD',
-        'node',
-        '-e',
-        "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
-      ]
-    interval: 30s
-    timeout: 5s
-    retries: 3
-    start_period: 30s
-
-x-service-env: &service-env
-  NODE_ENV: production
-  PORT: '3000'
-  LOG_LEVEL: ${LOG_LEVEL:-info}
-  SERVICE_VERSION: ${HUB_VERSION:-dev}
-  BUS_DATABASE_URL: ${BUS_DATABASE_URL:-}
-  HUB_TRUSTED_JWKS: ${HUB_TRUSTED_JWKS:-}
-```
-
-A service then needs only its own lines:
-
-```yaml
-records:
-  <<: *service
-  build:
-    context: ..
-    dockerfile: services/records/Dockerfile
-  environment:
-    <<: *service-env
-    SERVICE_NAME: records
-    DATABASE_URL: ${RECORDS_DATABASE_URL:-}
-    SERVICE_JWT_PRIVATE_JWK: ${RECORDS_JWT_PRIVATE_JWK:-}
-  networks: [edge, backend]
-  labels:
-    traefik.enable: 'true'
-    traefik.docker.network: personal-web-hub_edge
-    traefik.http.services.records.loadbalancer.server.port: '3000'
-    traefik.http.routers.records.rule: PathPrefix(`/v1/records`) || PathPrefix(`/v1/links`) || PathPrefix(`/v1/search`)
-    traefik.http.routers.records.entrypoints: web
-    traefik.http.routers.records.middlewares: hub-secure@file
-    traefik.http.routers.records.service: records
-```
+file only ever holds configuration that runs. The `x-service` anchor holds the settings every
+NestJS service shares (profile `services`, read-only root filesystem, `/tmp` as tmpfs, no
+capabilities, user `1000:1000`, 256 MB, Postgres healthy first, `/healthz` health check) and
+`x-service-env` the shared environment. The `records` block is the example to copy: build
+context `..` with `services/<service>/Dockerfile`, its own `SERVICE_NAME`, `DATABASE_URL` and
+`SERVICE_JWT_PRIVATE_JWK`, the networks `edge` and `backend`, and the Traefik labels of its
+router with `hub-secure@file`. `services/records/Dockerfile` builds in two stages with
+`pnpm deploy --prod`; the root `.dockerignore` keeps `.env` files, `.git` and `node_modules`
+out of every build context.
 
 Each service takes its two database connections as whole connection strings. They are secrets:
 `.env` holds them, and neither `compose.yaml` nor this file spells one out. Build each from
@@ -208,6 +156,7 @@ Variables the service blocks add to `.env` (and to `.env.example`, empty):
 | `<SERVICE>_JWT_PRIVATE_JWK`           | The service's Ed25519 private key, one line of JSON, from `pnpm --filter @hub/service-kit keygen <service>`. |
 | `HUB_TRUSTED_JWKS`                    | Public keys of all services: `{"auth":{…},"ai":{…},"records":{…},"notifications":{…}}`.                      |
 | `LOG_LEVEL`                           | Default `info`.                                                                                              |
+| `HUB_VERSION`                         | Reported by `/healthz` as `SERVICE_VERSION`; default `dev`.                                                  |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | ai only.                                                                                                     |
 
 The network `egress` is declared as `egress: {}` (not internal) when the first service that
