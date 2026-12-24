@@ -1,4 +1,7 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { Test } from '@nestjs/testing';
@@ -257,6 +260,49 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
     expect(Date.now() - started).toBeLessThan(2000);
     release();
     await holder;
+  });
+
+  it('a frozen database cannot hold a query past the limit, and the pool recovers', async () => {
+    const records = serviceDb('records', { max: 2, queryTimeoutMs: 1000 });
+    await records.query('CREATE TABLE IF NOT EXISTS frozen (id int)');
+    const runtime = await getContainerRuntimeClient();
+    const postgres = runtime.container.getById(container!.getId());
+    onTestFinished(async () => {
+      await postgres.unpause().catch(() => undefined);
+    });
+    let paused = 0;
+
+    await expect(
+      records.transaction(async (tx) => {
+        await tx.query('INSERT INTO frozen VALUES (1)');
+        await postgres.pause();
+        paused = Date.now();
+        await tx.query('INSERT INTO frozen VALUES (2)');
+      }),
+    ).rejects.toMatchObject({ code: 'ETIMEDOUT', writeMayApply: false });
+    expect(Date.now() - paused).toBeLessThan(2500);
+    await expect(records.query('SELECT 1')).rejects.toMatchObject({
+      name: 'DatabaseUnavailableError',
+    });
+    expect(records.pool.totalCount).toBe(0);
+
+    await postgres.unpause();
+    await expect(records.query('SELECT id FROM frozen')).resolves.toMatchObject({ rows: [] });
+  });
+
+  it('migrations are not cut by the query limit', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'hub-slow-migration-'));
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    await writeFile(join(directory, '9001_slow.sql'), 'SELECT pg_sleep(0.5);');
+    const { config } = await createTestConfig('records', {
+      database: {
+        url: url('svc_records', SERVICES.records),
+        schema: 'records',
+        queryTimeoutMs: 100,
+      },
+    });
+
+    await expect(migrate(config, directory)).resolves.toContain('9001_slow');
   });
 
   it('a running service survives a Postgres restart', async () => {

@@ -28,12 +28,19 @@ const STATUS_TYPES: Record<number, string> = {
   429: PROBLEM_TYPES.rateLimited,
 };
 
+const WRITE_MAY_APPLY =
+  'The change may or may not have been saved. Read the record before retrying.';
+
 export function toProblem(error: unknown): { problem: ProblemDetails; unexpected: boolean } {
   if (error instanceof ProblemError) {
     return { problem: { ...error.problem }, unexpected: false };
   }
   if (error instanceof DatabaseUnavailableError) {
-    return { problem: problem(503, { type: PROBLEM_TYPES.unavailable }), unexpected: false };
+    const detail = error.writeMayApply ? { detail: WRITE_MAY_APPLY } : {};
+    return {
+      problem: problem(503, { type: PROBLEM_TYPES.unavailable, ...detail }),
+      unexpected: false,
+    };
   }
   if (error instanceof HttpException) {
     const status = error.getStatus();

@@ -2,9 +2,10 @@ import { AsyncResource } from 'node:async_hooks';
 import pg from 'pg';
 import { SCHEMA_NAME_PATTERN } from '../config/config.js';
 import type { Logger } from '../logging/logger.js';
-import { reachDatabase } from './errors.js';
+import { DatabaseUnavailableError, reachDatabase } from './errors.js';
 
 export const DEFAULT_CONNECT_TIMEOUT_MS = 3000;
+export const DEFAULT_QUERY_TIMEOUT_MS = 5000;
 
 export interface QueryResult<R> {
   rows: R[];
@@ -40,6 +41,16 @@ export function connectionLostListener(logger: Logger) {
   });
 }
 
+async function commit(client: pg.PoolClient): Promise<void> {
+  try {
+    await reachDatabase(client.query('COMMIT'));
+  } catch (error) {
+    throw error instanceof DatabaseUnavailableError
+      ? new DatabaseUnavailableError(error.code, true)
+      : error;
+  }
+}
+
 export interface PgDatabaseOptions {
   connectionString: string;
   schema: string;
@@ -48,6 +59,7 @@ export interface PgDatabaseOptions {
   max?: number;
   statementTimeoutMs?: number;
   connectTimeoutMs?: number | undefined;
+  queryTimeoutMs?: number | undefined;
 }
 
 export class PgDatabase implements Database {
@@ -59,6 +71,7 @@ export class PgDatabase implements Database {
       connectionString: options.connectionString,
       max: options.max ?? 10,
       connectionTimeoutMillis: options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS,
+      query_timeout: options.queryTimeoutMs ?? DEFAULT_QUERY_TIMEOUT_MS,
       application_name: options.applicationName ?? options.schema,
       options: `-c search_path=${options.schema},extensions -c statement_timeout=${options.statementTimeoutMs ?? 30_000}`,
     });
@@ -93,16 +106,23 @@ export class PgDatabase implements Database {
         return { rows: result.rows, rowCount: result.rowCount };
       },
     };
+    let broken: Error | undefined;
     try {
       await reachDatabase(client.query('BEGIN'));
       const result = await fn(tx);
-      await reachDatabase(client.query('COMMIT'));
+      await commit(client);
       return result;
     } catch (error) {
-      await client.query('ROLLBACK').catch(() => undefined);
+      if (error instanceof DatabaseUnavailableError) {
+        broken = error;
+      } else {
+        await client.query('ROLLBACK').catch((failure: unknown) => {
+          broken = failure as Error;
+        });
+      }
       throw error;
     } finally {
-      client.release();
+      client.release(broken);
     }
   }
 
