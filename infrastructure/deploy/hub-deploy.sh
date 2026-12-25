@@ -4,7 +4,7 @@ set -euo pipefail
 : "${HUB_REPOSITORY:?}" "${HUB_PROFILES:?}" "${STATE_DIRECTORY:?}"
 env_file="${HUB_ENV_FILE:-/etc/personal-web-hub/hub.env}"
 api="${HUB_GITHUB_API:-https://api.github.com}"
-health_timeout="${HUB_HEALTH_TIMEOUT:-180}"
+health_timeout="${HUB_HEALTH_TIMEOUT:-240}"
 project=personal-web-hub
 identity="https://github.com/$HUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/main"
 state="$STATE_DIRECTORY"
@@ -69,9 +69,18 @@ last_line() {
   printf '%s' "${1##*$'\n'}"
 }
 
-failed_health() {
-  compose "$1" ps -a --format '{{.State}} {{.ExitCode}} {{.Health}}' 2>/dev/null |
-    grep -Eq '^(restarting|dead) |^exited [1-9]|unhealthy$'
+verdict() {
+  local ids states containers
+  ids="$(compose "$1" ps -a -q 2>/dev/null)" || { echo unknown; return; }
+  [ -n "$ids" ] || { echo unknown; return; }
+  mapfile -t containers <<<"$ids"
+  states="$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}} {{or .HostConfig.RestartPolicy.Name "no"}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "${containers[@]}" 2>/dev/null)" ||
+    { echo unknown; return; }
+  printf '%s\n' "$states" | awk '
+    { one_shot_done = $1 == "exited" && $2 == 0 && $3 == "no" }
+    $1 == "restarting" || $1 == "dead" || $4 == "unhealthy" || ($1 == "exited" && !one_shot_done) { failed = 1 }
+    !(($1 == "running" && ($4 == "healthy" || $4 == "none")) || one_shot_done) { unready = 1 }
+    END { print failed ? "failed" : unready ? "unready" : "ok" }'
 }
 
 remove_old() {
@@ -159,7 +168,10 @@ for image in $images; do
   fi
 done
 
-if start "$sha"; then
+started=0
+start "$sha" || started=$?
+health="$(verdict "$sha")"
+if [ "$started" -eq 0 ] && [ "$health" = ok ]; then
   echo "$sha" >"$state/current"
   echo "deployed $sha"
   remove_old "$sha"
@@ -167,7 +179,7 @@ if start "$sha"; then
 fi
 
 outcome="did not start (not a failed health check, not marked failed)"
-if failed_health "$sha"; then
+if [ "$health" = failed ]; then
   echo "$sha" >>"$state/failed"
   outcome="failed health checks"
 fi

@@ -33,7 +33,8 @@ Needs Docker with Compose, `curl`, `python3` and `flock`; Ubuntu ships all but D
    - `HUB_REPOSITORY` — `owner/name` of this repository.
    - `HUB_PROFILES` — Compose profiles to start, separated by spaces, for example
      `core services`; add `llm` only once a model file is in `LLM_MODELS_DIR`.
-   - `HUB_HEALTH_TIMEOUT` — seconds to wait for health checks, default `180`.
+   - `HUB_HEALTH_TIMEOUT` — seconds to wait for health checks, default `240`; the `llm`
+     healthcheck reaches `unhealthy` after about 210 s.
    - `HUB_BIND_ADDRESS` — `127.0.0.1` or the server's Tailscale address; `check-compose.py`
      refuses every other address.
    - every other key of `.env.example`, see `../README.md`. Generate each password with
@@ -64,10 +65,19 @@ pull is refused (`../README.md`, "Checking that a new image is public"). Until t
 - State in `/var/lib/personal-web-hub` (root, `0700`): `current` holds the running commit,
   `failed` the commits never to try again, `releases/<sha>` the running commit's Compose files,
   `sigstore/` cosign's trust cache.
-- Only failed health checks (a container `unhealthy`, crashed or restarting) mark a commit
-  failed. Anything else is retried at the next run: a broken unpack, a refused signature, a
-  server setting that breaks a limit (fix `hub.env`), and a busy port or Docker going away
-  during `up`, logged as `rollback: <sha> did not start (…, not marked failed), …`.
+- A commit counts as deployed only when `up --wait` succeeds and every container is then
+  `running` and `healthy` (or has no healthcheck), or is a one-shot step (`restart: "no"`) that
+  exited 0. Compose sometimes answers success while a service is still `starting`; such a commit
+  is rolled back and the running commit's images stay.
+- Only failed health checks mark a commit failed: a container `unhealthy`, `restarting` or
+  `dead`, or `exited`, with any code for a long-running service and with a non-zero code for a
+  one-shot step. Anything else is retried at the next run: a broken unpack, a refused signature,
+  a server setting that breaks a limit (fix `hub.env`), a busy port or Docker going away during
+  `up`, and a service still `starting` after the timeout, logged as
+  `rollback: <sha> did not start (…, not marked failed), …`.
+- A one-shot step such as a migration must be a dependency with
+  `condition: service_completed_successfully`. Without it `up --wait` fails on the step's exit 0
+  and every deploy rolls back.
 - `security refusal: the tarball of <sha> holds an unsafe entry (…)` is not a disk failure: the
   commit itself holds a link or path that points out of the release folder. Nothing starts and
   every run refuses it again until a newer green commit replaces it. Look at that commit.
