@@ -52,7 +52,7 @@ it('stays on sign-in after a wrong code', async () => {
 
 it.each(['12ab', '1234567'])('does not sign in with %s as the code', async (code) => {
   const login = vi.fn<AuthClient['login']>();
-  const user = start({ login });
+  const user = start({ ...fakeAuthClient, login });
 
   await user.keyboard(`${code}{Enter}`);
 
@@ -65,7 +65,7 @@ it.each([
   [new ApiError(problem(500)), 'The Hub had an error. Try again.'],
   [new TypeError('fetch failed'), 'Cannot reach the Hub. Check the network and try again.'],
 ])('explains a failed sign-in: %s', async (error, text) => {
-  const user = start({ login: () => Promise.reject(error) });
+  const user = start({ ...fakeAuthClient, login: () => Promise.reject(error) });
 
   await user.keyboard(`${FAKE_TOTP_CODE}{Enter}`);
 
@@ -118,7 +118,7 @@ it('does not send twice while an answer is pending', async () => {
 
 it('does not sign in twice while the first try is pending', async () => {
   const login = vi.fn<AuthClient['login']>(() => new Promise(() => undefined));
-  const user = start({ login });
+  const user = start({ ...fakeAuthClient, login });
 
   await user.keyboard(`${FAKE_TOTP_CODE}{Enter}{Enter}`);
 

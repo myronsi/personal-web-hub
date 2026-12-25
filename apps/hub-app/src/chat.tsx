@@ -8,7 +8,7 @@ interface Message {
   text: string;
 }
 
-export function Chat({ ai, accessToken }: { ai: AiClient; accessToken: string }) {
+export function Chat({ ai }: { ai: AiClient }) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState('');
   const { error, setError, pending, run } = useSubmit(
@@ -29,7 +29,7 @@ export function Chat({ ai, accessToken }: { ai: AiClient; accessToken: string })
       return;
     }
     void run(async () => {
-      const { reply } = await ai.sendMessage(accessToken, request.data);
+      const { reply } = await ai.sendMessage(request.data);
       setMessages((earlier) => [
         ...earlier,
         { author: 'You', text: request.data.text },
