@@ -34,6 +34,7 @@ where a model is in place.
 | `POSTGRES_PASSWORD`                | postgres | Password of the admin role `hub_admin`; services never use it.                                                                                                                    |
 | `HUB_BUS_DB_PASSWORD`              | postgres | Role `hub_bus`, owner of the shared pg-boss schema.                                                                                                                               |
 | `<SERVICE>_DB_PASSWORD`            | postgres | Role `svc_<service>` for `auth`, `ai`, `records`, `notifications`.                                                                                                                |
+| `RECORDS_OWNER_DB_PASSWORD`        | postgres | Role `own_records`, owner of the `records` schema (ADR 041).                                                                                                                      |
 | `LLAMA_CPP_IMAGE`                  | llm      | llama.cpp server image; default: build `server-b13681` pinned by digest (`llm/README.md`).                                                                                        |
 | `LLM_MODELS_DIR`, `LLM_MODEL_FILE` | llm      | Directory with GGUF weights (default `infrastructure/llm/models/`) and the file name.                                                                                             |
 | `LLM_CONTEXT_SIZE`, `LLM_THREADS`  | llm      | Defaults `4096` and `3`.                                                                                                                                                          |
@@ -47,6 +48,9 @@ passwords are refused by Postgres and by the init script instead.
 
 - **Every container**: `restart: unless-stopped`, `no-new-privileges`, json-file logs rotated
   at 3 × 50 MB, a memory limit.
+- **records-migrate**: runs `node dist/migrate.js` from the `records` image as the schema owner
+  and exits; `restart: 'no'`, 96 MB (measured peak 48 MiB), no health check, network `backend` only. `records` starts
+  only after it succeeded; if it fails, `up` fails (ADR 041).
 - **traefik** (`traefik/`): the only published port, read-only file system with a 64 MiB
   tmpfs on `/tmp` for request and response bodies over 1 MiB that `hub-body-limit` buffers
   to disk; `mem_limit: 192m` includes that tmpfs. `traefik.yml` is the static
@@ -132,13 +136,16 @@ Each service takes its two database connections as whole connection strings. The
 `.env` holds them, and neither `compose.yaml` nor this file spells one out. Build each from
 these settings:
 
-| Setting  | `BUS_DATABASE_URL`    | `<SERVICE>_DATABASE_URL` |
-| -------- | --------------------- | ------------------------ |
-| Host     | `postgres`            | `postgres`               |
-| Port     | `5432`                | `5432`                   |
-| Database | `POSTGRES_DB`         | `POSTGRES_DB`            |
-| Role     | `hub_bus`             | `svc_<service>`          |
-| Password | `HUB_BUS_DB_PASSWORD` | `<SERVICE>_DB_PASSWORD`  |
+| Setting  | `BUS_DATABASE_URL`    | `<SERVICE>_DATABASE_URL` | `<SERVICE>_OWNER_DATABASE_URL` |
+| -------- | --------------------- | ------------------------ | ------------------------------ |
+| Host     | `postgres`            | `postgres`               | `postgres`                     |
+| Port     | `5432`                | `5432`                   | `5432`                         |
+| Database | `POSTGRES_DB`         | `POSTGRES_DB`            | `POSTGRES_DB`                  |
+| Role     | `hub_bus`             | `svc_<service>`          | `own_<service>`                |
+| Password | `HUB_BUS_DB_PASSWORD` | `<SERVICE>_DB_PASSWORD`  | `<SERVICE>_OWNER_DB_PASSWORD`  |
+
+The owner connection goes only to the `<service>-migrate` container, never to the service.
+Today `records` has one (`RECORDS_OWNER_DATABASE_URL`).
 
 Route prefixes of every service are in `SERVICE_ROUTE_PREFIXES` (`@hub/contracts`). Notes per
 service:
@@ -161,6 +168,7 @@ Variables the service blocks add to `.env` (and to `.env.example`, empty):
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | `BUS_DATABASE_URL`                    | Connection string of the role `hub_bus`, shared by all services (see the settings above).                    |
 | `<SERVICE>_DATABASE_URL`              | Connection string of the role `svc_<service>`.                                                               |
+| `<SERVICE>_OWNER_DATABASE_URL`        | Connection string of the role `own_<service>`, for the migration step only.                                  |
 | `<SERVICE>_JWT_PRIVATE_JWK`           | The service's Ed25519 private key, one line of JSON, from `pnpm --filter @hub/service-kit keygen <service>`. |
 | `HUB_TRUSTED_JWKS`                    | Public keys of all services: `{"auth":{…},"ai":{…},"records":{…},"notifications":{…}}`.                      |
 | `LOG_LEVEL`                           | Default `info`.                                                                                              |
@@ -232,5 +240,6 @@ integration job against the real file and against wrong values.
 For development a service reads the same variables as in its compose block: `SERVICE_NAME`,
 `DATABASE_URL`, `BUS_DATABASE_URL`, `SERVICE_JWT_PRIVATE_JWK`, `HUB_TRUSTED_JWKS`, optionally
 `PORT`, `HOST`, `LOG_LEVEL`, `DATABASE_SCHEMA`, `BUS_SCHEMA` (see `packages/service-kit/README.md`).
+Run `migrate.js` first, with the owner connection as `DATABASE_URL`.
 Postgres publishes no port, so point it at a local Postgres prepared with
 `postgres/init/10-hub-schemas.sh`, or use the PGlite test helpers instead.

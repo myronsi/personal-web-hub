@@ -9,7 +9,8 @@ because events must be published by the service their subject names.
   the row and the outbox event together, `ProblemError` for 404.
 - `src/memory-events.handler.ts` — an idempotent event handler registered in `onModuleInit`.
 - `src/openapi.ts` — OpenAPI 3.1 document from the zod schemas.
-- `src/main.ts` — container entry point: migrations, then the HTTP server.
+- `src/migrate.ts` — migration step, run with the schema owner before the service starts.
+- `src/main.ts` — container entry point: the HTTP server.
 - `migrations/0001_records.sql` — the service's own tables, unqualified: the migration runner
   sets `search_path` to the service schema.
 

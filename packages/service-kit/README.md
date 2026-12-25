@@ -11,17 +11,23 @@ A runnable example service lives in `example/` (see its README) and is tested in
 ```ts
 import 'reflect-metadata';
 const config = loadServiceConfig();
-await runService(AppModule.register({ config }), {
-  config,
-  migrationsDir: fileURLToPath(new URL('../migrations', import.meta.url)),
-});
+await runService(AppModule.register({ config }), { config });
+```
+
+The migration step is its own entry point, `migrate.ts`, run before the service starts:
+
+```ts
+import 'reflect-metadata';
+await migrate(loadMigrationConfig(), fileURLToPath(new URL('../migrations', import.meta.url)));
 ```
 
 - `loadServiceConfig()` validates the environment (`serviceEnvSchema`); error messages name
   the variables but never print their values.
-- `runService` is the container entry point: it applies the service-kit migrations and then
-  the service's own (in its schema only), creates the Nest app with JSON logs, calls
-  `configureApp` and listens. `configureApp(app)` applies the Express settings every service
+- `loadMigrationConfig()` reads only `SERVICE_NAME`, `DATABASE_URL` (the schema owner),
+  `DATABASE_SCHEMA`, `LOG_LEVEL` and `DATABASE_CONNECT_TIMEOUT_MS`.
+- `migrate` applies the service-kit migrations and then the service's own (in its schema only).
+- `runService` is the container entry point: it creates the Nest app with JSON logs, calls
+  `configureApp` and listens. It does not migrate. `configureApp(app)` applies the Express settings every service
   shares (client IPs are never used for authentication); call it on test apps too.
 - `ServiceKitModule.forRoot({ config, healthChecks?, health?, outbox?, subscriptions?, background? })`
   provides the
@@ -139,7 +145,7 @@ error keeps only its code, nothing below the top level has a stack, and objects 
 error are not copied. In a plain string among the nested errors the quoted part is redacted.
 `outbox.last_error` holds the same text. `PinoNestLogger` makes Nest's own logs JSON lines too.
 
-## Database and migrations (ADR 033)
+## Database and migrations (ADR 033, 041)
 
 - `Queryable` is anything that runs SQL (the pool or the client of an open transaction);
   `Database.transaction(fn)` hands out a `Queryable` bound to one transaction: write the domain
@@ -158,6 +164,9 @@ failed`, without host or stack. `/healthz` logs one line when it starts failing 
   was a `COMMIT`, the change may still be applied: the `503` says so in `detail`, and the caller
   reads the record before retrying. `migrate()` has no query limit, and neither has the pg-boss
   pool, which runs its own schema migrations.
+- Two roles per service (`records` today): `own_<service>` owns the schema and only the
+  migration step connects with it; `svc_<service>` runs the service and may select, insert,
+  update and delete rows, nothing else.
 - Migrations: `loadMigrations(dir)` reads `NNNN_name.sql` ordered by name; a migration's id is
   its file name without `.sql`. `runMigrations({ db, migrations: [...serviceKitMigrations,
 ...own], log? })` applies pending ones in one transaction under an advisory lock (safe when
