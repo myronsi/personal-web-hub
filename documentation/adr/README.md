@@ -19,4 +19,5 @@ ADR 001–027 записаны в документе «Personal Web Hub — Те
 | [038](038-ci-and-secret-scanning.md)              | CI: действия по SHA, gitleaks-бинарник с проверкой хэша, хук по желанию                                           |
 | [039](039-cors-and-tls.md)                        | CORS через `hub-cors` с origin из окружения сейчас, TLS с сертификатами Tailscale в M3                            |
 | [040](040-pull-deploys-and-rollback.md)           | Развёртывание: сервер сам забирает образы зелёного `main`, откат по проверкам здоровья                            |
+| [042](042-strict-token-claims.md)                 | Строгие claims: identity assertion и service token с неизвестным claim отклоняются                                |
 | [044](044-client-generated-record-ids.md)         | Идентификатор новой заметки создаёт клиент, повтор create не делает вторую                                        |

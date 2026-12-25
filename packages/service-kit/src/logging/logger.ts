@@ -30,6 +30,9 @@ export const SENSITIVE_KEYS: ReadonlySet<string> = new Set(
     'authorization',
     'cookie',
     'apiKey',
+    'deviceToken',
+    'otpauthUri',
+    'hub_refresh',
   ].map((key) => key.toLowerCase()),
 );
 

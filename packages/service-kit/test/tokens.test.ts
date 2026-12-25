@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { importJWK, SignJWT, type JWTPayload } from 'jose';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TokenIssuer, TokenVerificationError, TokenVerifier } from '../src/index.js';
 import { createTestKeys } from '../src/testing/index.js';
@@ -9,6 +11,16 @@ const verifier = (service: string) => TokenVerifier.create(service, trusted);
 afterEach(() => {
   vi.useRealTimers();
 });
+
+async function signedBy(service: string, claims: JWTPayload): Promise<string> {
+  const key = await importJWK(pairs[service]!.privateJwk, 'EdDSA');
+  return new SignJWT(claims)
+    .setProtectedHeader({ alg: 'EdDSA', kid: service, typ: 'JWT' })
+    .setIssuedAt()
+    .setExpirationTime('60s')
+    .setJti(randomUUID())
+    .sign(key);
+}
 
 describe('service tokens', () => {
   it('are verified by the audience service with scopes and acting user', async () => {
@@ -104,5 +116,39 @@ describe('identity assertions', () => {
     await expect((await verifier('records')).verifyIdentityAssertion(serviceToken)).rejects.toThrow(
       TokenVerificationError,
     );
+  });
+});
+
+describe('unknown claims', () => {
+  it('make an identity assertion invalid, even an act claim', async () => {
+    const claims = { iss: 'auth', aud: 'hub', kind: 'user', sub: 'user-1' };
+    const records = await verifier('records');
+    await expect(
+      records.verifyIdentityAssertion(await signedBy('auth', claims)),
+    ).resolves.toBeTruthy();
+    for (const extra of [{ act: { sub: 'user-2' } }, { scope: 'records:write' }, { admin: true }]) {
+      await expect(
+        records.verifyIdentityAssertion(await signedBy('auth', { ...claims, ...extra })),
+      ).rejects.toThrow('Token rejected: unexpected claims');
+    }
+  });
+
+  it('make a service token invalid', async () => {
+    const claims = { iss: 'ai', sub: 'ai', aud: 'records', kind: 'service' };
+    const records = await verifier('records');
+    await expect(records.verifyServiceToken(await signedBy('ai', claims))).resolves.toBeTruthy();
+    await expect(
+      records.verifyServiceToken(await signedBy('ai', { ...claims, act: { sub: 'user-1' } })),
+    ).resolves.toBeTruthy();
+    for (const extra of [
+      { did: 'device-1' },
+      { admin: true },
+      { act: { sub: 'user-1', admin: true } },
+      { act: { sub: 'user-1', act: { sub: 'user-2' } } },
+    ]) {
+      await expect(
+        records.verifyServiceToken(await signedBy('ai', { ...claims, ...extra })),
+      ).rejects.toThrow('Token rejected: unexpected claims');
+    }
   });
 });
