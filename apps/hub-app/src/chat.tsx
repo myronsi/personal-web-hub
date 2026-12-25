@@ -1,19 +1,16 @@
-import { SendMessageRequestSchema } from '@hub/contracts/api/ai';
+import { SendMessageRequestSchema, type SendMessageResponse } from '@hub/contracts/api/ai';
 import { useState, type SyntheticEvent } from 'react';
 import type { AiClient } from './clients.js';
-import { useSubmit } from './use-submit.js';
+import { SESSION_ENDED, useSubmit } from './use-submit.js';
 
-interface Message {
-  author: 'You' | 'Hub';
+interface Exchange extends SendMessageResponse {
   text: string;
 }
 
-export function Chat({ ai }: { ai: AiClient }) {
-  const [messages, setMessages] = useState<Message[]>([]);
+export function Chat({ ai, onSaved }: { ai: AiClient; onSaved: () => void }) {
+  const [exchanges, setExchanges] = useState<Exchange[]>([]);
   const [draft, setDraft] = useState('');
-  const { error, setError, pending, run } = useSubmit(
-    'Your session has ended. Reload the page to sign in again.',
-  );
+  const { error, setError, pending, run } = useSubmit({ 401: SESSION_ENDED });
 
   function send(event: SyntheticEvent) {
     event.preventDefault();
@@ -29,13 +26,10 @@ export function Chat({ ai }: { ai: AiClient }) {
       return;
     }
     void run(async () => {
-      const { reply } = await ai.sendMessage(request.data);
-      setMessages((earlier) => [
-        ...earlier,
-        { author: 'You', text: request.data.text },
-        { author: 'Hub', text: reply },
-      ]);
+      const response = await ai.sendMessage(request.data);
+      setExchanges((earlier) => [...earlier, { text: request.data.text, ...response }]);
       setDraft('');
+      if (response.recordId !== null) onSaved();
     });
   }
 
@@ -43,16 +37,18 @@ export function Chat({ ai }: { ai: AiClient }) {
     <main className="chat">
       <h1>Chat</h1>
       <div className="log" role="log" aria-label="Conversation" tabIndex={0}>
-        {messages.length === 0 && <p>No messages yet.</p>}
+        {exchanges.length === 0 && <p>No messages yet.</p>}
         <ol>
-          {messages.map((message, index) => (
+          {exchanges.map((exchange, index) => (
             <li key={index}>
-              <strong>{message.author}:</strong> {message.text}
+              <p className="message">{exchange.text}</p>
+              {exchange.recordId !== null && <p className="card">Saved as a note</p>}
+              {exchange.reply !== '' && <p>{exchange.reply}</p>}
             </li>
           ))}
         </ol>
       </div>
-      <p role="status">{pending ? 'Waiting for the answer…' : ''}</p>
+      <p role="status">{pending ? 'Saving…' : ''}</p>
       <p role="alert">{error}</p>
       <form onSubmit={send}>
         <label htmlFor="message">Message</label>
