@@ -38,8 +38,11 @@ VITE_HUB_ORIGIN=https://hub.example.test corepack pnpm --filter hub-app tauri bu
   `AiClient` interface, so the ai client replaces that one file.
 - The note id is a random UUIDv7 made before the first try and kept while the same text is
   retried, so a retry gets the same note back.
-- An expired access token is refreshed once with the device token, and the request is repeated;
-  if the refresh is refused, the app returns to sign-in.
+- An expired access token is refreshed once with the device token, and the request is repeated.
+  Only a 401 on the refresh returns the app to sign-in. Any other failure (429, 5xx, no network,
+  for example while a deploy restarts the stack) keeps the session and the typed text, shows "The
+  Hub had an error. Try again.", and the next try refreshes again. A 401 that arrives after a
+  refresh already succeeded is repeated with the new token, never refreshed a second time.
 - Server answers, including bodies the app cannot parse, become `ApiError`; only a failed
   `fetch` reads as "Cannot reach the Hub".
 - The session, including the `deviceToken`, lives in memory only. A reload signs out. The native

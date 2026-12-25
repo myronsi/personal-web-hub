@@ -1,3 +1,4 @@
+import { problem } from '@hub/contracts';
 import {
   AUTH_ROUTES,
   SessionResponseSchema,
@@ -27,6 +28,8 @@ export function hubAuthClient(origin: string): AuthClient {
   };
 }
 
+const RENEWAL_FAILED = 'The session could not be renewed just now; the next try renews it again';
+
 function sessionTokens(first: SessionResponse, auth: AuthClient, onEnded: () => void) {
   let current = first;
   let refreshing: Promise<SessionResponse> | undefined;
@@ -52,14 +55,16 @@ function sessionTokens(first: SessionResponse, auth: AuthClient, onEnded: () => 
     } catch (error) {
       if (!isUnauthorized(error)) throw error;
     }
-    const ended = (error: unknown, refused: boolean): never => {
-      if (refused) onEnded();
+    const endedOnRefusal = (error: unknown): never => {
+      if (isUnauthorized(error)) onEnded();
       throw error;
     };
     const fresh = await renewed(used).catch((error: unknown) =>
-      ended(error, error instanceof ApiError),
+      endedOnRefusal(
+        isUnauthorized(error) ? error : new ApiError(problem(503, { detail: RENEWAL_FAILED })),
+      ),
     );
-    return call(fresh.accessToken).catch((error: unknown) => ended(error, isUnauthorized(error)));
+    return call(fresh.accessToken).catch(endedOnRefusal);
   };
 }
 
