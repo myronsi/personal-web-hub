@@ -7,9 +7,13 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './app.js';
 import { ApiError, type AiClient, type AuthClient, type RecordsClient } from './clients.js';
+import { connectToHub } from './hub-clients.js';
 import { notesAiClient } from './notes-ai-client.js';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const GOOD_CODE = '123456';
 const DEVICE = { name: 'Browser', platform: 'web' } as const;
@@ -93,6 +97,37 @@ async function openChat(options: { ai?: AiClient; records?: RecordsClient } = {}
 }
 
 const messageField = () => screen.queryByRole<HTMLInputElement>('textbox', { name: 'Message' });
+
+const RENEWED: SessionResponse = { ...SESSION, accessToken: 'renewed.access.token' };
+
+async function chatWithHub(refresh: AuthClient['refresh']) {
+  const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status });
+  vi.stubGlobal(
+    'fetch',
+    vi.fn((_url: URL, init: RequestInit) => {
+      if (init.method === 'GET') return Promise.resolve(json(200, { items: [], nextCursor: null }));
+      const renewed =
+        new Headers(init.headers).get('authorization') === 'Bearer renewed.access.token';
+      return Promise.resolve(
+        renewed ? json(201, noteFor('Call the dentist', 1)) : json(401, problem(401)),
+      );
+    }),
+  );
+  const renew = vi.fn(refresh);
+  const auth = stubAuth({ refresh: renew });
+  render(
+    <App
+      auth={auth}
+      device={DEVICE}
+      connect={(session, onEnded) => connectToHub('http://hub.test', auth, session, onEnded)}
+    />,
+  );
+  const user = userEvent.setup();
+  await user.keyboard(`${GOOD_CODE}{Enter}`);
+  await screen.findByRole('textbox', { name: 'Message' });
+  await user.keyboard('Call the dentist');
+  return { user, refresh: renew };
+}
 const codeField = () => screen.getByRole('textbox', { name: '6-digit code' });
 
 it('signs in and saves a message as a note, by keyboard only, with no invented answer', async () => {
@@ -226,6 +261,43 @@ it('goes back to sign-in when the session ends', async () => {
   await screen.findByText('Your session has ended. Sign in again.');
   expect(messageField()).toBeNull();
   expect(screen.queryByRole('complementary', { name: 'Notes' })).toBeNull();
+});
+
+it('keeps the session and the text while the Hub cannot renew it, then saves', async () => {
+  const failures = [
+    new ApiError(problem(503)),
+    new ApiError(problem(429)),
+    new TypeError('Failed to fetch'),
+  ];
+  const { user, refresh } = await chatWithHub(() => {
+    const failure = failures.shift();
+    return failure ? Promise.reject(failure) : Promise.resolve(RENEWED);
+  });
+
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await user.keyboard('{Enter}');
+    await vi.waitFor(() => {
+      expect(refresh).toHaveBeenCalledTimes(attempt);
+    });
+    await screen.findByText('The Hub had an error. Try again.');
+    await vi.waitFor(() => {
+      expect(screen.queryByText('Saving…')).toBeNull();
+    });
+    expect(messageField()?.value).toBe('Call the dentist');
+  }
+  await user.keyboard('{Enter}');
+
+  await screen.findByText('Saved as a note');
+  expect(refresh).toHaveBeenCalledTimes(4);
+});
+
+it('signs out when the Hub refuses the renewal with 401', async () => {
+  const { user } = await chatWithHub(() => Promise.reject(new ApiError(problem(401))));
+
+  await user.keyboard('{Enter}');
+
+  await screen.findByText('Your session has ended. Sign in again.');
+  expect(messageField()).toBeNull();
 });
 
 it('asks for a message instead of ignoring an empty one', async () => {

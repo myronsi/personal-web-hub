@@ -140,21 +140,68 @@ describe('connectToHub', () => {
     expect(auth.refresh).toHaveBeenCalledOnce();
   });
 
-  it.each([401, 404])('ends the session when the refresh answers %i', async (status) => {
+  it('ends the session when the refresh answers 401', async () => {
     stubFetch(unauthorized);
-    const { onEnded, connection } = connect(() => Promise.reject(new ApiError(problem(status))));
+    const { onEnded, connection } = connect(() => Promise.reject(new ApiError(problem(401))));
 
-    await expect(connection.records.list()).rejects.toBeInstanceOf(ApiError);
+    const error: unknown = await connection.records.list().catch((caught: unknown) => caught);
 
+    expect((error as ApiError).problem.status).toBe(401);
     expect(onEnded).toHaveBeenCalledOnce();
   });
 
-  it('keeps the session when the refresh cannot reach the Hub', async () => {
-    stubFetch(unauthorized);
-    const { onEnded, connection } = connect(() => Promise.reject(new TypeError('Failed to fetch')));
+  it('keeps the session through 503, 429 and a lost network, and renews on the next try', async () => {
+    stubFetch((_url, init) =>
+      bearer(init) === 'Bearer access.token.2'
+        ? json(200, { items: [NOTE], nextCursor: null })
+        : unauthorized(),
+    );
+    const failures = [
+      new ApiError(problem(503)),
+      new ApiError(problem(429)),
+      new TypeError('Failed to fetch'),
+    ];
+    const { auth, onEnded, connection } = connect(() => {
+      const failure = failures.shift();
+      return failure ? Promise.reject(failure) : Promise.resolve(session(2));
+    });
 
-    await expect(connection.records.list()).rejects.toThrow(TypeError);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const error: unknown = await connection.records.list().catch((caught: unknown) => caught);
+      expect((error as ApiError).problem.status).toBe(503);
+    }
+    await expect(connection.records.list()).resolves.toEqual({ items: [NOTE], nextCursor: null });
 
+    expect(auth.refresh).toHaveBeenCalledTimes(4);
+    expect(vi.mocked(auth.refresh).mock.calls.map(([request]) => request.deviceToken)).toEqual(
+      Array.from({ length: 4 }, () => session(1).deviceToken),
+    );
+    expect(onEnded).not.toHaveBeenCalled();
+  });
+
+  it('answers a late 401 with the renewed token instead of a second refresh', async () => {
+    let answerLate = (_response: Response) => undefined as unknown;
+    const late = new Promise<Response>((resolve) => {
+      answerLate = resolve;
+    });
+    let calls = 0;
+    const fetchMock = stubFetch((_url, init) => {
+      calls += 1;
+      if (calls === 2) return late;
+      return bearer(init) === 'Bearer access.token.2'
+        ? json(200, { items: [], nextCursor: null })
+        : unauthorized();
+    });
+    const { auth, onEnded, connection } = connect(() => Promise.resolve(session(2)));
+
+    const first = connection.records.list();
+    const slow = connection.records.list('older');
+    await first;
+    answerLate(unauthorized());
+    await slow;
+
+    expect(auth.refresh).toHaveBeenCalledOnce();
+    expect(bearer(fetchMock.mock.calls.at(-1)![1])).toBe('Bearer access.token.2');
     expect(onEnded).not.toHaveBeenCalled();
   });
 
