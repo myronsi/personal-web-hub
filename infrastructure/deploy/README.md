@@ -73,7 +73,7 @@ pull is refused (`../README.md`, "Checking that a new image is public"). Until t
   is rolled back and the running commit's images stay.
 - Only failed health checks mark a commit failed: a container `unhealthy`, `restarting` or
   `dead`, or `exited`, with any code for a long-running service and with a non-zero code for a
-  one-shot step. The containers are looked at twice, `HUB_SETTLE_SECONDS` apart, and a container
+  one-shot step, or a one-shot step still `running`. The containers are looked at twice, `HUB_SETTLE_SECONDS` apart, and a container
   that restarted in between counts as `restarting`: a crash-looping service without a healthcheck
   is `running` for a moment between its crashes, and Compose answers success for it. Anything else is retried at the next run: a broken unpack, a refused signature,
   a server setting that breaks a limit (fix `hub.env`), a busy port or Docker going away during
@@ -82,6 +82,10 @@ pull is refused (`../README.md`, "Checking that a new image is public"). Until t
 - A one-shot step such as a migration must be a dependency with
   `condition: service_completed_successfully`. Without it `up --wait` fails on the step's exit 0
   and every deploy rolls back.
+- A one-shot step is ready only as `exited 0`. Compose sometimes stops waiting for a long step at
+  `--wait-timeout` and answers success while it still runs; such a commit fails. So every
+  long-running service sets a restart policy (`x-hardening` gives `unless-stopped`): Docker's
+  default `no` is what marks a one-shot step.
 - `security refusal: the tarball of <sha> holds an unsafe entry (…)` is not a disk failure: the
   commit itself holds a link or path that points out of the release folder. Nothing starts and
   every run refuses it again until a newer green commit replaces it. Look at that commit.

@@ -84,8 +84,9 @@ verdict() {
   second="$(container_states "$1")" || { echo unknown; return; }
   printf '%s\n' "$first" "---" "$second" | awk '
     $0 == "---" { later = 1; next }
-    { one_shot_done = $3 == "exited" && $4 == 0 && $5 == "no" }
+    { one_shot = $5 == "no"; one_shot_done = one_shot && $3 == "exited" && $4 == 0 }
     $3 == "restarting" || $3 == "dead" || $6 == "unhealthy" || ($3 == "exited" && !one_shot_done) { failed = 1 }
+    one_shot && $3 == "running" { failed = 1 }
     !later { restarts[$1] = $2; next }
     $2 > restarts[$1] { failed = 1 }
     !(($3 == "running" && ($6 == "healthy" || $6 == "none")) || one_shot_done) { unready = 1 }

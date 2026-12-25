@@ -3,7 +3,7 @@ services:
     image: ${HUB_TEST_REGISTRY:-}/hub-test:${HUB_IMAGE_TAG:-dev}
     build: .
     command: ['sh', '-c', 'sleep 3600']
-    restart: ${APP_RESTART:-no}
+    restart: ${APP_RESTART:-unless-stopped}
     depends_on:
       step:
         condition: service_completed_successfully
@@ -26,6 +26,7 @@ services:
   side:
     image: ${SIDE_IMAGE:-busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028}
     command: ['sleep', '3600']
+    restart: unless-stopped
     mem_limit: 16m
     networks: [edge]
 

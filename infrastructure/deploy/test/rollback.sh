@@ -21,7 +21,8 @@ quits=$(printf '5%.0s' {1..40})
 broken_step=$(printf '6%.0s' {1..40})
 slow=$(printf '7%.0s' {1..40})
 crash_late=$(printf '8%.0s' {1..40})
-broken=("$crash_restarting" "$crash_exited" "$quits" "$broken_step" "$crash_late")
+stuck_step=$(printf '9%.0s' {1..40})
+broken=("$crash_restarting" "$crash_exited" "$quits" "$broken_step" "$crash_late" "$stuck_step")
 identity_main="https://github.com/$repo/.github/workflows/ci.yml@refs/heads/main"
 
 if [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ]; then
@@ -117,6 +118,7 @@ release() {
     crash-late) sed -i -e "s/'sleep 3600'/'sleep 2; exit 1'/" -e '/healthcheck:/d' -e "/test: \['CMD', 'test'/d" -e '/interval: 1s/d' -e '/retries: 3/d' "$src/infrastructure/compose.yaml" ;;
     quits) sed -i -e "s/'sleep 3600'/'exit 0'/" -e '/healthcheck:/d' -e "/test: \['CMD', 'test'/d" -e '/interval: 1s/d' -e '/retries: 3/d' "$src/infrastructure/compose.yaml" ;;
     broken-step) sed -i "s/command: \['sh', '-c', 'exit 0'\]/command: ['sh', '-c', 'exit 1']/" "$src/infrastructure/compose.yaml" ;;
+    stuck-step) sed -i -e "s/'exit 0'/'sleep 600'/" -e '/^    depends_on:$/d' -e '/^      step:$/d' -e '/condition: service_completed_successfully/d' "$src/infrastructure/compose.yaml" ;;
     slow) sed -i 's/interval: 1s/interval: 1h/' "$src/infrastructure/compose.yaml" ;;
   esac
   tar -czf "$api/repos/$repo/tarball/$sha" -C "$work/src" "example-hub-$sha"
@@ -132,6 +134,7 @@ for sha in "$good" "$bad" "$missing" "$other_branch" "$unsigned" "$next"; do rel
 release "$escaping" escaping
 release "$crash_restarting" crash-loop
 release "$crash_late" crash-late
+release "$stuck_step" stuck-step
 release "$crash_exited" crash
 release "$quits" quits
 release "$broken_step" broken-step
@@ -266,12 +269,13 @@ failed_commit() {
 settings APP_RESTART=unless-stopped
 failed_commit "$crash_restarting" "crashing app without healthcheck that restarts"
 failed_commit "$crash_late" "app without healthcheck that crashes after 2 s and restarts"
-settings
+settings APP_RESTART=no
 failed_commit "$crash_exited" "crashing app that exits 1"
 settings APP_RESTART=on-failure:3
 failed_commit "$quits" "long-running app without healthcheck that exits 0"
 settings
 failed_commit "$broken_step" "one-shot step that exits 1"
+failed_commit "$stuck_step" "one-shot step still running when up returns"
 
 green "$slow"
 if EXTRA_PATH="$work/compose-says-yes:" HEALTH_TIMEOUT=3 run_deploy; then fail "still starting after up said yes: deploy exited 0"; fi
