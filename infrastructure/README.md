@@ -35,6 +35,7 @@ where a model is in place.
 | `HUB_BUS_DB_PASSWORD`              | postgres | Role `hub_bus`, owner of the shared pg-boss schema.                                                                                                                               |
 | `<SERVICE>_DB_PASSWORD`            | postgres | Role `svc_<service>` for `auth`, `ai`, `records`, `notifications`.                                                                                                                |
 | `RECORDS_OWNER_DB_PASSWORD`        | postgres | Role `own_records`, owner of the `records` schema (ADR 041).                                                                                                                      |
+| `AUTH_OWNER_DB_PASSWORD`           | postgres | Role `own_auth`, owner of the `auth` schema (ADR 041).                                                                                                                            |
 | `LLAMA_CPP_IMAGE`                  | llm      | llama.cpp server image; default: build `server-b13681` pinned by digest (`llm/README.md`).                                                                                        |
 | `LLM_MODELS_DIR`, `LLM_MODEL_FILE` | llm      | Directory with GGUF weights (default `infrastructure/llm/models/`) and the file name.                                                                                             |
 | `LLM_CONTEXT_SIZE`, `LLM_THREADS`  | llm      | Defaults `4096` and `3`.                                                                                                                                                          |
@@ -110,12 +111,12 @@ answers 401 (ADR 031).
 | `hub-cors`              | CORS for the origins in `HUB_CORS_ORIGINS`: methods `GET POST PUT PATCH DELETE OPTIONS`; request headers `Authorization`, `Content-Type`, `If-Match`, `Last-Event-ID`, `Traceparent`, `X-Request-Id`; exposes `ETag`, `Location`, `Retry-After`, `X-Request-Id`; credentials allowed; preflight cached 10 minutes. It comes before ForwardAuth, so a preflight needs no token. |
 | `hub-forward-auth`      | Sends `Authorization`, `Cookie`, `X-Request-Id`, `Traceparent` to `http://auth:3000/v1/auth/verify`. On 2xx copies the three identity headers into the forwarded request (`FORWARD_AUTH_RESPONSE_HEADERS` in `@hub/contracts`); otherwise returns the auth response to the client.                                                                                             |
 | `hub-rate-limit`        | 50 requests/s per client address (the device's Tailscale address), burst 100.                                                                                                                                                                                                                                                                                                  |
-| `hub-auth-rate-limit`   | 10 requests/min, burst 5, for sign-in and pairing; auth itself also locks after 5 failures in 15 minutes.                                                                                                                                                                                                                                                                      |
+| `hub-auth-rate-limit`   | 10 requests/min, burst 5, for sign-in (TOTP enrol and confirm, login, refresh); auth itself also locks after 5 failures in 15 minutes.                                                                                                                                                                                                                                         |
 | `hub-body-limit`        | 10 MiB request bodies; buffers bodies, over 1 MiB in `/tmp`.                                                                                                                                                                                                                                                                                                                   |
 | `hub-security-headers`  | `frameDeny`, `nosniff`, `no-referrer`, removes `Server` and `X-Powered-By`.                                                                                                                                                                                                                                                                                                    |
 | `hub-secure`            | Chain for every protected route: strip identity → rate limit → CORS → security headers → ForwardAuth → body limit → strip credentials. Bodies are buffered only after the token is checked.                                                                                                                                                                                    |
 | `hub-secure-stream`     | Like `hub-secure` without the body limit, for SSE routes: the buffering middleware would hold the whole response.                                                                                                                                                                                                                                                              |
-| `hub-public`            | Chain for routes that work before sign-in (auth login, pairing and refresh only): strip identity → auth rate limit → CORS → body limit → security headers.                                                                                                                                                                                                                     |
+| `hub-public`            | Chain for routes that work before sign-in (auth TOTP enrol and confirm, login and refresh only): strip identity → auth rate limit → CORS → body limit → security headers.                                                                                                                                                                                                      |
 
 ## Adding a service
 
@@ -150,11 +151,14 @@ Today `records` has one (`RECORDS_OWNER_DATABASE_URL`).
 Route prefixes of every service are in `SERVICE_ROUTE_PREFIXES` (`@hub/contracts`). Notes per
 service:
 
-- **auth** needs two routers: `auth-public` for `PathPrefix(/v1/auth/login) ||
-PathPrefix(/v1/auth/pair) || Path(/v1/auth/refresh)` with `hub-public@file` (refresh works
-  with the cookie when the access token has expired), and `auth` for `PathPrefix(/v1/auth) &&
-!Path(/v1/auth/verify)` with `hub-secure@file`. `/v1/auth/verify` is called by Traefik over
-  `edge` and is never routed from outside. Lane 2 confirms the list of public auth paths.
+- **auth** has one router, `auth-public`, for exactly `/v1/auth/totp/enrol`,
+  `/v1/auth/totp/confirm`, `/v1/auth/login` and `/v1/auth/refresh` with `hub-public@file`:
+  all four work without an access token (refresh with the cookie when the access token has
+  expired), and `hub-auth-rate-limit` slows down code guessing. Any other `/v1/auth` path
+  answers 404 at Traefik. `/v1/auth/verify` is called by Traefik over `edge` and is never
+  routed from outside. A route that needs a token gets a second router with `hub-secure@file`.
+  Like records, auth is an owner service: `auth-migrate` runs its migrations as `own_auth`
+  before `auth` starts.
 - **ai** gets `mem_limit: 384m`, `LLM_BASE_URL: http://llm:8080`, `OPENAI_API_KEY` and
   `ANTHROPIC_API_KEY` (empty means local models only), and the `egress` network. The SSE path
   of the chat (Lane 3 names it) gets its own router with `hub-secure-stream@file`.
@@ -169,6 +173,7 @@ Variables the service blocks add to `.env` (and to `.env.example`, empty):
 | `BUS_DATABASE_URL`                    | Connection string of the role `hub_bus`, shared by all services (see the settings above).                    |
 | `<SERVICE>_DATABASE_URL`              | Connection string of the role `svc_<service>`.                                                               |
 | `<SERVICE>_OWNER_DATABASE_URL`        | Connection string of the role `own_<service>`, for the migration step only.                                  |
+| `AUTH_TOTP_KEY`                       | auth only: 32 random bytes as base64url without padding, the key that encrypts TOTP secrets.                 |
 | `<SERVICE>_JWT_PRIVATE_JWK`           | The service's Ed25519 private key, one line of JSON, from `pnpm --filter @hub/service-kit keygen <service>`. |
 | `HUB_TRUSTED_JWKS`                    | Public keys of all services: `{"auth":{…},"ai":{…},"records":{…},"notifications":{…}}`.                      |
 | `LOG_LEVEL`                           | Default `info`.                                                                                              |
@@ -230,8 +235,10 @@ Only if that pull is refused, switch the package to public by hand. This cannot 
 `deploy/check-compose.py` reads `docker compose config --format json` with every profile and
 fails when the memory limits of all services add up to 6 GiB or more, when a service has no
 memory limit, when a port is published on every address (empty host IP, `0.0.0.0`, `::`) or on
-80 or 443 (the public sites on the server), or when the project is not `personal-web-hub`
-(Traefik's labels name the network `personal-web-hub_edge`). It prints numbers and names only,
+80 or 443 (the public sites on the server), when the project is not `personal-web-hub`
+(Traefik's labels name the network `personal-web-hub_edge`), or when a service other than a
+`-migrate` step gets a connection string of an owner role `own_<service>` in its environment
+(ADR 041; on the server this also catches a wrong value in `.env`). It prints numbers and names only,
 never the configuration, which holds secrets. `deploy/test/check-compose.sh` runs it in the
 integration job against the real file and against wrong values.
 

@@ -11,7 +11,7 @@
   - for each service in `HUB_SERVICES` (default `auth ai records notifications`) creates role
     `svc_<service>` for schema `<service>` that may use `extensions`; connection limit 20,
     `search_path = <service>, extensions`;
-  - for a service in `HUB_OWNER_SERVICES` (default `records`, ADR 041) the schema belongs to
+  - for a service in `HUB_OWNER_SERVICES` (default `auth records`, ADR 041) the schema belongs to
     `own_<service>` (password `<SERVICE>_OWNER_DB_PASSWORD`, connection limit 3), and
     `svc_<service>` may only select, insert, update and delete rows of the tables the owner
     creates and use their sequences, with no access to `schema_migrations`. Without it,
