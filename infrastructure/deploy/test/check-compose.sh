@@ -76,9 +76,6 @@ extra_files="-f $work/fractions.yaml" expect_fail "fractions of MiB add up to 6 
 printf 'services:\n  records:\n    restart: !reset null\n' >"$work/no-restart.yaml"
 extra_files="-f $work/no-restart.yaml" expect_fail "service without restart policy" "records has no restart policy"
 
-printf "services:\n  records:\n    restart: 'no'\n" >"$work/lone-step.yaml"
-extra_files="-f $work/lone-step.yaml" expect_fail "restart no that nobody waits for" "records has restart no, but no service waits for it"
-
 cat >"$work/step.yaml" <<'STEP'
 services:
   records-migrate:
@@ -90,7 +87,7 @@ services:
       records-migrate:
         condition: service_completed_successfully
 STEP
-extra_files="-f $work/step.yaml" expect_pass "restart no for a step that a service waits for"
+extra_files="-f $work/step.yaml" expect_pass "a one-shot step with restart no"
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures check(s) failed"

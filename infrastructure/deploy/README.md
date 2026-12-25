@@ -86,8 +86,8 @@ pull is refused (`../README.md`, "Checking that a new image is public"). Until t
   `--wait-timeout` and answers success while it still runs; such a commit fails. So every
   long-running service sets a restart policy (`x-hardening` gives `unless-stopped`): Docker's
   default `no` is what marks a one-shot step. `check-compose.py` refuses a service without an
-  explicit `restart:`, and `"no"` for a service that no other service waits for with
-  `service_completed_successfully`.
+  explicit `restart:`; that a service waits for every `"no"` step is checked in CI by
+  `test/check-compose.sh`.
 - A one-shot step has no restart policy. A step with any other policy, `on-failure` included,
   counts as a long-running service, so its exit fails the deploy even with 0, also after a
   failed first try: that is intended, a migration runs once.

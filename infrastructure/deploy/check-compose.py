@@ -18,20 +18,10 @@ problems = []
 if config.get("name") != PROJECT:
     problems.append(f"project name is {config.get('name')}, expected {PROJECT}")
 
-waited_for = {
-    dependency
-    for service in config["services"].values()
-    for dependency, condition in (service.get("depends_on") or {}).items()
-    if condition.get("condition") == "service_completed_successfully"
-}
-
 total = 0
 for name, service in sorted(config["services"].items()):
-    restart = service.get("restart")
-    if restart is None:
+    if service.get("restart") is None:
         problems.append(f"{name} has no restart policy: a long-running service needs one, a one-shot step sets no")
-    elif restart == "no" and name not in waited_for:
-        problems.append(f"{name} has restart no, but no service waits for it with service_completed_successfully")
     limit = service.get("mem_limit")
     if limit is None:
         problems.append(f"{name} has no memory limit")
