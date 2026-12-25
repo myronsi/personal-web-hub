@@ -104,6 +104,7 @@ services:
       AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:-}
       AI_DB_PASSWORD: ${AI_DB_PASSWORD:-}
       RECORDS_DB_PASSWORD: ${RECORDS_DB_PASSWORD:-}
+      RECORDS_OWNER_DB_PASSWORD: ${RECORDS_OWNER_DB_PASSWORD:-}
       NOTIFICATIONS_DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD:-}
     volumes:
       - pgdata:/var/lib/postgresql
@@ -148,8 +149,29 @@ services:
       retries: 3
       start_period: 120s
 
+  records-migrate:
+    <<: *service
+    image: ghcr.io/myronsi/hub-records:${HUB_IMAGE_TAG:-dev}
+    command: ['node', 'dist/migrate.js']
+    restart: 'no'
+    mem_limit: 96m
+    healthcheck:
+      disable: true
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_CONNECT_TIMEOUT_MS: ${DATABASE_CONNECT_TIMEOUT_MS:-3000}
+      SERVICE_NAME: records
+      DATABASE_URL: ${RECORDS_OWNER_DATABASE_URL:-}
+    networks: [backend]
+
   records:
     <<: *service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      records-migrate:
+        condition: service_completed_successfully
     image: ghcr.io/myronsi/hub-records:${HUB_IMAGE_TAG:-dev}
     build:
       context: ..
