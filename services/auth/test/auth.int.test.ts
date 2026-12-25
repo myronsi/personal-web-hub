@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import {
@@ -117,6 +117,14 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
     http()
       .post('/v1/auth/login')
       .send({ code, device: { name: 'Phone', platform: 'android' } });
+
+  const refresh = (body?: object, cookie?: string) => {
+    const call = http().post('/v1/auth/refresh');
+    if (cookie !== undefined) {
+      call.set('Cookie', cookie);
+    }
+    return body === undefined ? call : call.send(body);
+  };
 
   const audit = async () =>
     (
@@ -368,6 +376,76 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
     expect(await pairs("SELECT type, payload -> 'data' AS data FROM outbox")).toEqual(
       await pairs('SELECT type, data FROM audit_log'),
     );
+  });
+
+  it('refreshes from the body or the cookie and rotates the device token', async () => {
+    const byBody = await refresh({ deviceToken: second.deviceToken });
+    expect(byBody.status).toBe(200);
+    const rotated = SessionResponseSchema.parse(byBody.body);
+    expect(rotated).toMatchObject({ userId: second.userId, deviceId: second.deviceId });
+    expect(rotated.deviceToken).not.toBe(second.deviceToken);
+    expect(byBody.headers['set-cookie']?.[0]).toContain(`hub_refresh=${rotated.deviceToken};`);
+    const byCookie = await refresh(undefined, `theme=dark; hub_refresh=${rotated.deviceToken}`);
+    expect(byCookie.status).toBe(200);
+    const cookieSession = SessionResponseSchema.parse(byCookie.body);
+    const token = cookieSession.deviceToken;
+    const byBoth = await refresh({ deviceToken: token }, `hub_refresh=${token}`);
+    expect(byBoth.status).toBe(200);
+    second = SessionResponseSchema.parse(byBoth.body);
+    const probe = await throughGateway({ Authorization: `Bearer ${second.accessToken}` });
+    expect(probe?.status).toBe(200);
+    secrets.push(rotated.deviceToken, token, second.deviceToken, second.accessToken);
+  });
+
+  it('answers 401 to a missing, malformed, unknown, mismatched or idle device token', async () => {
+    const other = randomBytes(32).toString('base64url');
+    const refused: Record<string, [object?, string?]> = {
+      neither: [],
+      'empty body': [{}],
+      'short token': [{ deviceToken: 'abc' }],
+      'not a string': [{ deviceToken: 42 }],
+      'unknown token': [{ deviceToken: other }],
+      'short cookie': [undefined, 'hub_refresh=abc'],
+      'body and cookie differ': [{ deviceToken: second.deviceToken }, `hub_refresh=${other}`],
+    };
+    for (const [name, [body, cookie]] of Object.entries(refused)) {
+      const response = await refresh(body, cookie);
+      expect(response.status, name).toBe(401);
+      expect(response.headers['content-type'], name).toMatch(/application\/problem\+json/);
+    }
+    const idle = (days: number) =>
+      db().query(
+        'UPDATE devices SET last_used_at = now() - make_interval(days => $1) WHERE id = $2',
+        [days, second.deviceId],
+      );
+    await idle(91);
+    expect((await refresh({ deviceToken: second.deviceToken })).status).toBe(401);
+    await idle(89);
+    const back = await refresh({ deviceToken: second.deviceToken });
+    expect(back.status).toBe(200);
+    second = SessionResponseSchema.parse(back.body);
+    secrets.push(second.deviceToken, second.accessToken);
+    expect((await audit()).slice(-8)).toEqual([
+      ...Array<string>(7).fill('auth.login.failed invalid_token'),
+      'auth.login.failed expired',
+    ]);
+  });
+
+  it('revokes the device when a replaced device token comes back', async () => {
+    const replaced = second.deviceToken;
+    const next = SessionResponseSchema.parse((await refresh({ deviceToken: replaced })).body);
+    secrets.push(next.deviceToken, next.accessToken);
+    expect((await refresh({ deviceToken: replaced })).status).toBe(401);
+    expect((await refresh({ deviceToken: next.deviceToken })).status).toBe(401);
+    expect((await audit()).slice(-3)).toEqual([
+      'auth.device.revoked security',
+      'auth.login.failed revoked',
+      'auth.login.failed revoked',
+    ]);
+    const first = await refresh({ deviceToken: session.deviceToken });
+    expect(first.status).toBe(200);
+    session = SessionResponseSchema.parse(first.body);
+    secrets.push(session.deviceToken, session.accessToken);
   });
 
   it('locks sign-in for 15 minutes after five wrong codes, even for the right code', async () => {

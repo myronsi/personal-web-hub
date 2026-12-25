@@ -17,9 +17,11 @@ export const TOTP_KEY = Symbol('auth:totp-key');
 export const ENROLMENT_TTL_SECONDS = 600;
 export const LOCK_AFTER_WRONG_CODES = 5;
 export const LOCK_WINDOW_SECONDS = 900;
+export const DEVICE_IDLE_DAYS = 90;
 const DEVICE_TOKEN_BYTES = 32;
 
-type AuditedType = 'auth.login.succeeded' | 'auth.login.failed' | 'auth.device.registered';
+type AuditedType =
+  'auth.login.succeeded' | 'auth.login.failed' | 'auth.device.registered' | 'auth.device.revoked';
 type Failure = EventDataInput<'auth.login.failed'>;
 
 export class SignInLocked extends ProblemError {
@@ -165,6 +167,43 @@ export class AuthStore {
     });
   }
 
+  refresh(deviceToken: string | undefined): Promise<NewSession> {
+    return this.committed(async (tx) => {
+      const { rows } = await tx.query<{
+        id: string;
+        user_id: string;
+        current: boolean;
+        revoked: boolean;
+        idle: boolean;
+      }>(
+        `SELECT id, user_id, token_hash = $1 AS current, revoked_at IS NOT NULL AS revoked,
+                last_used_at < now() - make_interval(days => $2) AS idle
+           FROM devices WHERE token_hash = $1 OR previous_token_hash = $1 FOR UPDATE`,
+        [deviceToken === undefined ? null : hashDeviceToken(deviceToken), DEVICE_IDLE_DAYS],
+      );
+      const found = rows[0];
+      if (!found) {
+        return this.refuse(tx, { method: 'device_token', reason: 'invalid_token' });
+      }
+      const owner = { userId: found.user_id, deviceId: found.id };
+      if (!found.revoked && !found.current) {
+        await tx.query('UPDATE devices SET revoked_at = now() WHERE id = $1', [found.id]);
+        await this.record(tx, 'auth.device.revoked', { ...owner, reason: 'security' });
+      }
+      if (found.revoked || !found.current || found.idle) {
+        const reason = found.revoked || !found.current ? 'revoked' : 'expired';
+        return this.refuse(tx, { ...owner, method: 'device_token', reason });
+      }
+      const next = newDeviceToken();
+      await tx.query(
+        `UPDATE devices SET previous_token_hash = token_hash, token_hash = $1, last_used_at = now()
+          WHERE id = $2`,
+        [hashDeviceToken(next), found.id],
+      );
+      return { ...owner, deviceToken: next };
+    });
+  }
+
   private async committed<T>(work: (tx: Queryable) => Promise<T | ProblemError>): Promise<T> {
     const result = await this.db.transaction(work);
     this.relay.wake();
@@ -196,7 +235,9 @@ export class AuthStore {
 
   private async refuse(tx: Queryable, failure: Failure): Promise<ProblemError> {
     await this.record(tx, 'auth.login.failed', failure);
-    return ProblemError.unauthenticated('The code is not valid');
+    return ProblemError.unauthenticated(
+      failure.method === 'totp' ? 'The code is not valid' : 'Sign in again with a code',
+    );
   }
 
   private async signIn(tx: Queryable, userId: string, device: Device): Promise<NewSession> {
