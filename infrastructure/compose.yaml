@@ -100,12 +100,12 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-hub}
       POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
       HUB_SERVICES: auth ai records notifications
-      HUB_OWNER_SERVICES: auth
       HUB_BUS_DB_PASSWORD: ${HUB_BUS_DB_PASSWORD:-}
       AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:-}
       AUTH_OWNER_DB_PASSWORD: ${AUTH_OWNER_DB_PASSWORD:-}
       AI_DB_PASSWORD: ${AI_DB_PASSWORD:-}
       RECORDS_DB_PASSWORD: ${RECORDS_DB_PASSWORD:-}
+      RECORDS_OWNER_DB_PASSWORD: ${RECORDS_OWNER_DB_PASSWORD:-}
       NOTIFICATIONS_DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD:-}
     volumes:
       - pgdata:/var/lib/postgresql
@@ -195,8 +195,29 @@ services:
       traefik.http.routers.auth-public.middlewares: hub-public@file
       traefik.http.routers.auth-public.service: auth
 
+  records-migrate:
+    <<: *service
+    image: ghcr.io/myronsi/hub-records:${HUB_IMAGE_TAG:-dev}
+    command: ['node', 'dist/migrate.js']
+    restart: 'no'
+    mem_limit: 96m
+    healthcheck:
+      disable: true
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_CONNECT_TIMEOUT_MS: ${DATABASE_CONNECT_TIMEOUT_MS:-3000}
+      SERVICE_NAME: records
+      DATABASE_URL: ${RECORDS_OWNER_DATABASE_URL:-}
+    networks: [backend]
+
   records:
     <<: *service
+    depends_on:
+      postgres:
+        condition: service_healthy
+      records-migrate:
+        condition: service_completed_successfully
     image: ghcr.io/myronsi/hub-records:${HUB_IMAGE_TAG:-dev}
     build:
       context: ..

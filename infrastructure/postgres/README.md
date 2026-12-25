@@ -11,15 +11,19 @@
   - for each service in `HUB_SERVICES` (default `auth ai records notifications`) creates role
     `svc_<service>` for schema `<service>` that may use `extensions`; connection limit 20,
     `search_path = <service>, extensions`;
-  - for a service in `HUB_OWNER_SERVICES` (default none) the schema belongs to `own_<service>`
-    (password `<SERVICE>_OWNER_DB_PASSWORD`, connection limit 3), and `svc_<service>` may only
-    select, insert, update and delete rows of the tables the owner creates and use their
-    sequences, with no access to `schema_migrations`. Without it, `svc_<service>` owns the schema (ADR 033).
+  - for a service in `HUB_OWNER_SERVICES` (default `auth records`, ADR 041) the schema belongs to
+    `own_<service>` (password `<SERVICE>_OWNER_DB_PASSWORD`, connection limit 3), and
+    `svc_<service>` may only select, insert, update and delete rows of the tables the owner
+    creates and use their sequences, with no access to `schema_migrations`. Without it,
+    `svc_<service>` owns the schema (ADR 033).
 - Passwords come from the root `.env` (`*_DB_PASSWORD`, `HUB_BUS_DB_PASSWORD`); the script
   refuses to run when one is empty. Nothing in the script is a secret.
 - No port is published: services reach Postgres as `postgres:5432` on the internal network.
-- Service migrations run at container start with the service's own role (see
-  `packages/service-kit`), so they physically cannot touch another schema.
+- Migrations of `records` run in the one-shot container `records-migrate` as `own_records`
+  before the service starts (see `packages/service-kit`); neither role can touch another
+  schema.
+- A database created before ADR 041 is not converted: remove its volume and let the script
+  create it again.
 
 Every statement is idempotent, so adding a service to an existing database is a second run
 of the script with `HUB_SERVICES` set to the new service:

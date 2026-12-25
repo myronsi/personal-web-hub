@@ -38,6 +38,7 @@ const SYNTHETIC_TEST_PASSWORDS = {
   POSTGRES_PASSWORD: 'admin-test-only',
   HUB_BUS_DB_PASSWORD: 'bus-test-only',
   AUTH_DB_PASSWORD: 'auth-test-only',
+  AUTH_OWNER_DB_PASSWORD: 'auth-owner-test-only',
   AI_DB_PASSWORD: 'ai-test-only',
   RECORDS_DB_PASSWORD: 'records-test-only',
   RECORDS_OWNER_DB_PASSWORD: 'records-owner-test-only',
@@ -77,7 +78,6 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
         ...SYNTHETIC_TEST_PASSWORDS,
         POSTGRES_USER: 'hub_admin',
         POSTGRES_DB: 'hub',
-        HUB_OWNER_SERVICES: 'records',
       })
       .withCopyFilesToContainer([
         {
@@ -126,9 +126,10 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
     url('own_records', SYNTHETIC_TEST_PASSWORDS.RECORDS_OWNER_DB_PASSWORD);
 
   function migrationDb(service: keyof typeof SERVICES): PgDatabase {
-    return service === 'records'
-      ? serviceDb(service, { connectionString: recordsOwnerUrl() })
-      : serviceDb(service);
+    const owner = OWNER_PASSWORDS[service];
+    return owner === undefined
+      ? serviceDb(service)
+      : serviceDb(service, { connectionString: url(`own_${service}`, owner) });
   }
 
   const SERVICES = {
@@ -136,6 +137,10 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
     ai: SYNTHETIC_TEST_PASSWORDS.AI_DB_PASSWORD,
     records: SYNTHETIC_TEST_PASSWORDS.RECORDS_DB_PASSWORD,
     notifications: SYNTHETIC_TEST_PASSWORDS.NOTIFICATIONS_DB_PASSWORD,
+  };
+  const OWNER_PASSWORDS: Partial<Record<keyof typeof SERVICES, string>> = {
+    auth: SYNTHETIC_TEST_PASSWORDS.AUTH_OWNER_DB_PASSWORD,
+    records: SYNTHETIC_TEST_PASSWORDS.RECORDS_OWNER_DB_PASSWORD,
   };
 
   it('lets a split service use the sequences of the tables its owner creates', async () => {

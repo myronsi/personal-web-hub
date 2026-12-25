@@ -113,8 +113,8 @@ describe('auth in compose.yaml', () => {
       const values = Object.values(service(name).environment ?? {}).join(' ');
       expect(values, name).not.toContain('AUTH_OWNER_DATABASE_URL');
     }
-    const postgres = service('postgres').environment ?? {};
-    expect(postgres['HUB_OWNER_SERVICES']?.split(' ')).toContain('auth');
-    expect(postgres['AUTH_OWNER_DB_PASSWORD']).toBe('${AUTH_OWNER_DB_PASSWORD:-}');
+    expect(service('postgres').environment?.['AUTH_OWNER_DB_PASSWORD']).toBe(
+      '${AUTH_OWNER_DB_PASSWORD:-}',
+    );
   });
 });

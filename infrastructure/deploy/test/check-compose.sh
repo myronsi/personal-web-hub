@@ -43,7 +43,7 @@ expect_fail() {
 }
 
 expect_pass "defaults stay within the limits"
-grep -q 'memory limits: 5388.0 MiB of 6144 MiB' "$work/out" || {
+grep -q 'memory limits: 5484.0 MiB of 6144 MiB' "$work/out" || {
   echo "FAIL defaults: memory sum line missing"
   cat "$work/out"
   failures=$((failures + 1))
@@ -55,8 +55,8 @@ expect_fail "just above the Tailscale range" "traefik publishes 8080 on 100.128.
 expect_fail "just below the Tailscale range" "traefik publishes 8080 on 100.63.255.255" HUB_BIND_ADDRESS=100.63.255.255
 expect_fail "a host name is refused" "no compose configuration to check" HUB_BIND_ADDRESS=localhost
 expect_fail "a bare 0 is refused" "no compose configuration to check" HUB_BIND_ADDRESS=0
-expect_pass "memory sum just under 6 GiB" LLM_MEMORY_LIMIT=4255m
-expect_fail "memory sum of 6 GiB" "memory limits: 6144.0 MiB of 6144 MiB" LLM_MEMORY_LIMIT=4256m
+expect_pass "memory sum just under 6 GiB" LLM_MEMORY_LIMIT=4159m
+expect_fail "memory sum of 6 GiB" "memory limits: 6144.0 MiB of 6144 MiB" LLM_MEMORY_LIMIT=4160m
 expect_fail "port bound to every address" "traefik publishes 8080 on 0.0.0.0" HUB_BIND_ADDRESS=0.0.0.0
 expect_fail "port bound to every IPv6 address" "traefik publishes 8080 on ::" HUB_BIND_ADDRESS=::
 expect_fail "every IPv6 address written out" "traefik publishes 8080 on 0:0:0:0:0:0:0:0" HUB_BIND_ADDRESS=0:0:0:0:0:0:0:0
@@ -67,11 +67,38 @@ project="-p other-name" expect_fail "project name differs" "project name is othe
 printf 'services:\n  records:\n    mem_limit: !reset null\n' >"$work/no-limit.yaml"
 extra_files="-f $work/no-limit.yaml" expect_fail "service without memory limit" "records has no memory limit"
 
+printf 'services:\n  records-migrate:\n    mem_limit: !reset null\n' >"$work/no-step-limit.yaml"
+extra_files="-f $work/no-step-limit.yaml" expect_fail "migration step without memory limit" "records-migrate has no memory limit"
+
 printf 'services:\n  traefik:\n    network_mode: host\n    ports: !reset []\n    networks: !reset []\n' >"$work/host.yaml"
 extra_files="-f $work/host.yaml" expect_fail "host network" "traefik uses the host network"
 
 printf 'services:\n  records:\n    mem_limit: 269064602\n' >"$work/fractions.yaml"
-extra_files="-f $work/fractions.yaml" expect_fail "fractions of MiB add up to 6 GiB" "memory limits reach 6144.2 MiB" LLM_MEMORY_LIMIT=4462320026
+extra_files="-f $work/fractions.yaml" expect_fail "fractions of MiB add up to 6 GiB" "memory limits reach 6144.2 MiB" LLM_MEMORY_LIMIT=4361656730
+
+unawaited() {
+  docker compose -f "$compose_file" ${extra_files:-} --profile '*' config --format json | "$python" -c '
+import json, sys
+services = json.load(sys.stdin)["services"]
+awaited = {name for service in services.values() for name, wait in service.get("depends_on", {}).items()
+           if wait["condition"] == "service_completed_successfully"}
+sys.stdout.write(" ".join(n for n, s in services.items() if s.get("restart") == "no" and n not in awaited))
+'
+}
+
+expect_unawaited() {
+  local name="$1" expected="$2" left
+  if left="$(unawaited)" && [ "$left" = "$expected" ]; then
+    echo "ok   $name"
+  else
+    echo "FAIL $name: nothing waits for '$left'"
+    failures=$((failures + 1))
+  fi
+}
+
+expect_unawaited "every one-shot step is waited for" ""
+printf 'services:\n  records:\n    depends_on: !override\n      postgres:\n        condition: service_healthy\n' >"$work/unawaited.yaml"
+extra_files="-f $work/unawaited.yaml" expect_unawaited "a one-shot step nobody waits for is found" records-migrate
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures check(s) failed"

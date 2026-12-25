@@ -162,7 +162,6 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
         POSTGRES_USER: 'hub_admin',
         POSTGRES_DB: 'hub',
         HUB_SERVICES: 'auth',
-        HUB_OWNER_SERVICES: 'auth',
       })
       .withCopyFilesToContainer([
         {
