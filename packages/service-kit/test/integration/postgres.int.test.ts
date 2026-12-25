@@ -40,6 +40,7 @@ const SYNTHETIC_TEST_PASSWORDS = {
   AUTH_DB_PASSWORD: 'auth-test-only',
   AI_DB_PASSWORD: 'ai-test-only',
   RECORDS_DB_PASSWORD: 'records-test-only',
+  RECORDS_OWNER_DB_PASSWORD: 'records-owner-test-only',
   NOTIFICATIONS_DB_PASSWORD: 'notifications-test-only',
 };
 
@@ -76,6 +77,7 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
         ...SYNTHETIC_TEST_PASSWORDS,
         POSTGRES_USER: 'hub_admin',
         POSTGRES_DB: 'hub',
+        HUB_OWNER_SERVICES: 'records',
       })
       .withCopyFilesToContainer([
         {
@@ -120,6 +122,15 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
     opened.push(db);
     return db;
   }
+  const recordsOwnerUrl = () =>
+    url('own_records', SYNTHETIC_TEST_PASSWORDS.RECORDS_OWNER_DB_PASSWORD);
+
+  function migrationDb(service: keyof typeof SERVICES): PgDatabase {
+    return service === 'records'
+      ? serviceDb(service, { connectionString: recordsOwnerUrl() })
+      : serviceDb(service);
+  }
+
   const SERVICES = {
     auth: SYNTHETIC_TEST_PASSWORDS.AUTH_DB_PASSWORD,
     ai: SYNTHETIC_TEST_PASSWORDS.AI_DB_PASSWORD,
@@ -127,10 +138,20 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
     notifications: SYNTHETIC_TEST_PASSWORDS.NOTIFICATIONS_DB_PASSWORD,
   };
 
+  it('lets a split service use the sequences of the tables its owner creates', async () => {
+    const owner = migrationDb('records');
+    await owner.query('CREATE TABLE records.sequence_probe (id serial)');
+    await owner.close();
+    const inserted = await serviceDb('records').query(
+      'INSERT INTO records.sequence_probe DEFAULT VALUES RETURNING id',
+    );
+    expect(inserted.rows).toEqual([{ id: 1 }]);
+  });
+
   it('each service migrates only its own schema', async () => {
     for (const service of Object.keys(SERVICES) as (keyof typeof SERVICES)[]) {
       const applied = await runMigrations({
-        db: serviceDb(service),
+        db: migrationDb(service),
         migrations: serviceKitMigrations,
       });
       expect(applied).toEqual(['service-kit/0001_outbox', 'service-kit/0002_processed_events']);
@@ -155,7 +176,7 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
   it('services can use the pgvector type from the extensions schema', async () => {
     const records = serviceDb('records');
     await runMigrations({
-      db: records,
+      db: migrationDb('records'),
       migrations: [
         ...serviceKitMigrations,
         { id: '0001_vectors', sql: 'CREATE TABLE embeddings (id int PRIMARY KEY, v vector(3));' },
@@ -261,7 +282,7 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
 
   it('a frozen database cannot hold a query past the limit, and the pool recovers', async () => {
     const records = serviceDb('records', { max: 2, queryTimeoutMs: 1000 });
-    await records.query('CREATE TABLE IF NOT EXISTS frozen (id int)');
+    await migrationDb('records').query('CREATE TABLE IF NOT EXISTS frozen (id int)');
     const runtime = await getContainerRuntimeClient();
     const postgres = runtime.container.getById(container!.getId());
     onTestFinished(async () => {
@@ -357,7 +378,7 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
         schema: 'pgboss',
       },
     });
-    await migrate(config);
+    await migrate({ ...config, database: { url: recordsOwnerUrl(), schema: 'records' } });
     const lines: Record<string, unknown>[] = [];
     const destination = new Writable({
       write(chunk: Buffer, _encoding, callback) {

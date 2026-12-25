@@ -2,6 +2,7 @@
 set -euo pipefail
 
 HUB_SERVICES="${HUB_SERVICES:-auth ai records notifications}"
+HUB_OWNER_SERVICES="${HUB_OWNER_SERVICES:-}"
 
 require() {
   if [ -z "${!1:-}" ]; then
@@ -34,24 +35,53 @@ CREATE SCHEMA IF NOT EXISTS pgboss AUTHORIZATION hub_bus;
 ALTER ROLE hub_bus SET search_path = pgboss;
 SQL
 
+login_role() {
+  psql_admin -v db="$POSTGRES_DB" -v svc="$1" -v role="$2" -v pw="$3" -v connections="$4" <<'SQL'
+SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'role', :'pw')
+  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'role') \gexec
+ALTER ROLE :"role" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'pw';
+ALTER ROLE :"role" CONNECTION LIMIT :connections;
+GRANT CONNECT ON DATABASE :"db" TO :"role";
+GRANT USAGE ON SCHEMA extensions TO :"role";
+ALTER ROLE :"role" SET search_path = :"svc", extensions;
+SQL
+}
+
 for service in $HUB_SERVICES; do
   if ! [[ "$service" =~ ^[a-z][a-z0-9_]*$ ]]; then
     echo "postgres init: invalid service name '$service'" >&2
     exit 1
   fi
-  password_var="$(echo "$service" | tr '[:lower:]' '[:upper:]')_DB_PASSWORD"
+  prefix="$(echo "$service" | tr '[:lower:]' '[:upper:]')"
+  password_var="${prefix}_DB_PASSWORD"
   require "$password_var"
   echo "postgres init: schema and role for $service"
-  psql_admin -v db="$POSTGRES_DB" -v svc="$service" -v role="svc_${service}" -v pw="${!password_var}" <<'SQL'
-SELECT format('CREATE ROLE %I LOGIN PASSWORD %L', :'role', :'pw')
-  WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'role') \gexec
-ALTER ROLE :"role" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'pw';
-ALTER ROLE :"role" CONNECTION LIMIT 20;
-GRANT CONNECT ON DATABASE :"db" TO :"role";
+  login_role "$service" "svc_${service}" "${!password_var}" 20
+  if [[ " $HUB_OWNER_SERVICES " != *" $service "* ]]; then
+    psql_admin -v svc="$service" -v role="svc_${service}" <<'SQL'
 CREATE SCHEMA IF NOT EXISTS :"svc" AUTHORIZATION :"role";
 REVOKE ALL ON SCHEMA :"svc" FROM PUBLIC;
-GRANT USAGE ON SCHEMA extensions TO :"role";
-ALTER ROLE :"role" SET search_path = :"svc", extensions;
+SQL
+    continue
+  fi
+  password_var="${prefix}_OWNER_DB_PASSWORD"
+  require "$password_var"
+  login_role "$service" "own_${service}" "${!password_var}" 3
+  psql_admin -v svc="$service" -v role="svc_${service}" -v owner="own_${service}" <<'SQL'
+CREATE SCHEMA IF NOT EXISTS :"svc" AUTHORIZATION :"owner";
+REVOKE ALL ON SCHEMA :"svc" FROM PUBLIC;
+GRANT USAGE ON SCHEMA :"svc" TO :"role";
+SET ROLE :"owner";
+CREATE TABLE IF NOT EXISTS :"svc".schema_migrations (
+  id text PRIMARY KEY,
+  checksum text NOT NULL,
+  applied_at timestamptz NOT NULL DEFAULT now()
+);
+RESET ROLE;
+ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA :"svc"
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO :"role";
+ALTER DEFAULT PRIVILEGES FOR ROLE :"owner" IN SCHEMA :"svc"
+  GRANT USAGE, SELECT ON SEQUENCES TO :"role";
 SQL
 done
 

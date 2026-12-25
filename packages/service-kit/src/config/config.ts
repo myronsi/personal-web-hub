@@ -38,6 +38,14 @@ export const serviceEnvSchema = z.object({
   HUB_TRUSTED_JWKS: jsonString(z.record(z.string().regex(SERVICE_NAME_PATTERN), JwkSchema)),
 });
 
+export const migrationEnvSchema = serviceEnvSchema.pick({
+  SERVICE_NAME: true,
+  LOG_LEVEL: true,
+  DATABASE_URL: true,
+  DATABASE_SCHEMA: true,
+  DATABASE_CONNECT_TIMEOUT_MS: true,
+});
+
 export type ServiceEnv = z.output<typeof serviceEnvSchema>;
 
 export interface ServiceConfig {
@@ -60,6 +68,8 @@ export interface ServiceConfig {
   };
 }
 
+export type MigrationConfig = Pick<ServiceConfig, 'service' | 'logLevel' | 'database'>;
+
 export class ConfigError extends Error {
   constructor(public readonly issues: string[]) {
     super(`Invalid service configuration:\n  ${issues.join('\n  ')}`);
@@ -67,36 +77,51 @@ export class ConfigError extends Error {
   }
 }
 
-export function loadServiceConfig(
-  env: Record<string, string | undefined> = process.env,
-): ServiceConfig {
-  const parsed = serviceEnvSchema.safeParse(env);
+type Env = Record<string, string | undefined>;
+
+function parseEnv<T extends z.ZodType>(shape: T, env: Env): z.output<T> {
+  const parsed = shape.safeParse(env);
   if (!parsed.success) {
     throw new ConfigError(
       parsed.error.issues.map((issue) => `${issue.path.join('.') || '(root)'}: ${issue.message}`),
     );
   }
-  const value = parsed.data;
+  return parsed.data;
+}
+
+function migrationConfig(value: z.output<typeof migrationEnvSchema>): MigrationConfig {
   const schema = value.DATABASE_SCHEMA ?? value.SERVICE_NAME;
   if (!SCHEMA_NAME_PATTERN.test(schema)) {
     throw new ConfigError([`DATABASE_SCHEMA: "${schema}" is not a plain schema identifier`]);
   }
-  if (!('auth' in value.HUB_TRUSTED_JWKS)) {
-    throw new ConfigError(['HUB_TRUSTED_JWKS: must contain the public key of "auth"']);
-  }
   return {
     service: value.SERVICE_NAME,
-    version: value.SERVICE_VERSION,
-    nodeEnv: value.NODE_ENV,
-    host: value.HOST,
-    port: value.PORT,
     logLevel: value.LOG_LEVEL,
     database: {
       url: value.DATABASE_URL,
       schema,
       connectTimeoutMs: value.DATABASE_CONNECT_TIMEOUT_MS,
-      queryTimeoutMs: value.DATABASE_QUERY_TIMEOUT_MS,
     },
+  };
+}
+
+export function loadMigrationConfig(env: Env = process.env): MigrationConfig {
+  return migrationConfig(parseEnv(migrationEnvSchema, env));
+}
+
+export function loadServiceConfig(env: Env = process.env): ServiceConfig {
+  const value = parseEnv(serviceEnvSchema, env);
+  if (!('auth' in value.HUB_TRUSTED_JWKS)) {
+    throw new ConfigError(['HUB_TRUSTED_JWKS: must contain the public key of "auth"']);
+  }
+  const base = migrationConfig(value);
+  return {
+    ...base,
+    database: { ...base.database, queryTimeoutMs: value.DATABASE_QUERY_TIMEOUT_MS },
+    version: value.SERVICE_VERSION,
+    nodeEnv: value.NODE_ENV,
+    host: value.HOST,
+    port: value.PORT,
     bus: { url: value.BUS_DATABASE_URL, schema: value.BUS_SCHEMA },
     keys: { privateJwk: value.SERVICE_JWT_PRIVATE_JWK, trusted: value.HUB_TRUSTED_JWKS },
   };

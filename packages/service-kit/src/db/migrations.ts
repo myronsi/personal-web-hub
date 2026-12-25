@@ -58,6 +58,10 @@ export function findSchemaViolations(sql: string, schema: string): string[] {
   const problems: string[] = [];
   const rules: [RegExp, string][] = [
     [/\bsearch_path\b/i, 'changes search_path'],
+    [
+      /(^|;)\s*(begin|commit|rollback|end|abort|(start|prepare)\s+transaction)\b/i,
+      'controls the transaction',
+    ],
     [/\b(create|alter|drop)\s+schema\b/i, 'creates, alters or drops a schema'],
     [/\bset\s+(local\s+|session\s+)?role\b/i, 'switches role'],
     [/\b(create|drop)\s+extension\b/i, 'manages extensions (done by infrastructure/postgres)'],

@@ -74,6 +74,26 @@ failed_health() {
     grep -Eq '^(restarting|dead) |^exited [1-9]|unhealthy$'
 }
 
+migration_services() {
+  compose "$1" config --services | { grep -- '-migrate$' || true; }
+}
+
+migrations_done() {
+  local names states services=()
+  names="$(migration_services "$1")" || return 1
+  [ -n "$names" ] || return 0
+  mapfile -t services <<<"$names"
+  states="$(compose "$1" ps -a --format '{{.State}} {{.ExitCode}}' "${services[@]}")" &&
+    [ -n "$states" ] && ! grep -qvx 'exited 0' <<<"$states"
+}
+
+stop_migrations() {
+  local services=()
+  mapfile -t services < <(migration_services "$1")
+  [ "${#services[@]}" -eq 0 ] || compose "$1" stop "${services[@]}" >/dev/null 2>&1 ||
+    echo "the migration step of $1 could not be stopped"
+}
+
 remove_old() {
   local keep="$1" dir image repository
   for dir in "$state"/releases/*; do
@@ -159,17 +179,30 @@ for image in $images; do
   fi
 done
 
-if start "$sha"; then
+if start "$sha" && migrations_done "$sha"; then
   echo "$sha" >"$state/current"
   echo "deployed $sha"
   remove_old "$sha"
   exit 0
 fi
 
+stop_migrations "$sha"
 outcome="did not start (not a failed health check, not marked failed)"
 if failed_health "$sha"; then
   echo "$sha" >>"$state/failed"
   outcome="failed health checks"
+else
+  last="" tries=0
+  [ ! -f "$state/tries" ] || read -r last tries <"$state/tries" || true
+  [[ "$last" = "$sha" && "$tries" =~ ^[0-9]$ ]] || tries=0
+  tries=$((tries + 1))
+  if [ "$tries" -ge 3 ]; then
+    tries=0
+    echo "$sha" >>"$state/failed"
+    outcome="did not start 3 times (not a failed health check), not trying it again"
+  fi
+  { echo "$sha $tries" >"$state/tries.new" && mv "$state/tries.new" "$state/tries"; } ||
+    echo "the try of $sha could not be counted"
 fi
 rm -rf "$release"
 if [ -z "$current" ]; then

@@ -1,13 +1,13 @@
 import type { INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
-import type { ServiceConfig } from './config/config.js';
+import type { MigrationConfig, ServiceConfig } from './config/config.js';
 import { PgDatabase } from './db/database.js';
 import { serviceKitMigrations } from './db/kit-migrations.js';
 import { loadMigrations, runMigrations, type Migration } from './db/migrations.js';
 import { createLogger, PinoNestLogger } from './logging/logger.js';
 
-export async function migrate(config: ServiceConfig, migrationsDir?: string): Promise<string[]> {
+export async function migrate(config: MigrationConfig, migrationsDir?: string): Promise<string[]> {
   const logger = createLogger({ service: config.service, level: config.logLevel });
   const db = new PgDatabase({
     connectionString: config.database.url,
