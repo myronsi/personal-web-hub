@@ -63,6 +63,8 @@ jobs:
         run: pnpm test:integration
       - name: Compose limits (memory, bind address, ports, project name)
         run: infrastructure/deploy/test/check-compose.sh
+      - name: Deploy and rollback on the server, without a server
+        run: infrastructure/deploy/test/rollback.sh
 
   tauri:
     name: tauri shell (Linux)
@@ -163,16 +165,21 @@ jobs:
           HUB_IMAGE_TAG: ${{ github.sha }}
         run: docker buildx bake --allow=fs.read=.. --file compose.yaml --push --metadata-file "$RUNNER_TEMP/bake.json"
       - name: Sign each pushed digest with the identity of this workflow on main
+        shell: bash
         run: |
-          jq -r '.[] | objects | select(has("image.name")) | .["image.name"] + " " + .["containerimage.digest"]' "$RUNNER_TEMP/bake.json" |
-            while read -r name digest; do
-              pushed="$(docker buildx imagetools inspect "$name" --format '{{json .Manifest}}' | jq -r .digest)"
-              if [ "$pushed" != "$digest" ]; then
-                echo "$name points to $pushed in the registry, but this job built $digest"
-                exit 1
-              fi
-              cosign sign --yes "${name%:*}@$digest"
-            done
+          built="$(jq -r '.[] | objects | select(has("image.name")) | .["image.name"] + " " + .["containerimage.digest"]' "$RUNNER_TEMP/bake.json")"
+          signed=0
+          while read -r name digest; do
+            [ -n "$name" ] || continue
+            pushed="$(docker buildx imagetools inspect "$name" --format '{{json .Manifest}}' | jq -r .digest)"
+            if [ "$pushed" != "$digest" ]; then
+              echo "$name points to $pushed in the registry, but this job built $digest"
+              exit 1
+            fi
+            cosign sign --yes "${name%:*}@$digest"
+            signed=$((signed + 1))
+          done <<<"$built"
+          [ "$signed" -gt 0 ] || { echo "bake reported no pushed image, nothing was signed"; exit 1; }
       - name: Sign out of GHCR
         if: always()
         run: docker logout ghcr.io

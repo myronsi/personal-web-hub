@@ -33,7 +33,7 @@ expect_fail() {
     echo "FAIL $name: expected failure"
     cat "$work/out"
     failures=$((failures + 1))
-  elif grep -q -- "$pattern" "$work/out"; then
+  elif grep -q -- "$pattern" "$work/out" && ! grep -q Traceback "$work/out"; then
     echo "ok   $name"
   else
     echo "FAIL $name: output lacks '$pattern'"
@@ -48,7 +48,11 @@ grep -q 'memory limits: 5036.0 MiB of 6144 MiB' "$work/out" || {
   cat "$work/out"
   failures=$((failures + 1))
 }
-expect_pass "a specific bind address is accepted" HUB_BIND_ADDRESS=192.0.2.10
+expect_pass "a Tailscale address is accepted" HUB_BIND_ADDRESS=100.64.0.1
+expect_pass "a Tailscale IPv6 address is accepted" HUB_BIND_ADDRESS=fd7a:115c:a1e0::1
+expect_fail "a public address is refused" "traefik publishes 8080 on 192.0.2.10" HUB_BIND_ADDRESS=192.0.2.10
+expect_fail "a host name is refused" "no compose configuration to check" HUB_BIND_ADDRESS=localhost
+expect_fail "a bare 0 is refused" "no compose configuration to check" HUB_BIND_ADDRESS=0
 expect_pass "memory sum just under 6 GiB" LLM_MEMORY_LIMIT=4607m
 expect_fail "memory sum of 6 GiB" "memory limits: 6144.0 MiB of 6144 MiB" LLM_MEMORY_LIMIT=4608m
 expect_fail "port bound to every address" "traefik publishes 8080 on 0.0.0.0" HUB_BIND_ADDRESS=0.0.0.0
