@@ -1,0 +1,64 @@
+import {
+  ACCESS_TOKEN_TTL_SECONDS,
+  AUTH_ROUTES,
+  REFRESH_COOKIE_NAME,
+  TotpConfirmRequestSchema,
+  type SessionResponse,
+  type TotpConfirmRequest,
+  type TotpEnrolmentResponse,
+} from '@hub/contracts/api/auth';
+import { Public, ZodValidationPipe as Zod } from '@hub/service-kit';
+import { Body, Controller, HttpCode, Inject, Post, Res } from '@nestjs/common';
+import type { ServerResponse } from 'node:http';
+import { AccessTokens } from './access-token.js';
+import { AuthStore, type NewSession } from './auth.store.js';
+import { base32, otpauthUri } from './totp.js';
+
+export const REFRESH_COOKIE_MAX_AGE_SECONDS = 90 * 24 * 60 * 60;
+
+export const refreshCookie = (deviceToken: string): string =>
+  `${REFRESH_COOKIE_NAME}=${deviceToken}; HttpOnly; Secure; SameSite=Strict; ` +
+  `Path=${AUTH_ROUTES.refresh.path}; Max-Age=${REFRESH_COOKIE_MAX_AGE_SECONDS}`;
+
+@Controller('v1/auth')
+@Public()
+export class AuthController {
+  constructor(
+    @Inject(AuthStore) private readonly store: AuthStore,
+    @Inject(AccessTokens) private readonly tokens: AccessTokens,
+  ) {}
+
+  @Post('totp/enrol')
+  @HttpCode(201)
+  async enrol(): Promise<TotpEnrolmentResponse> {
+    const { id, secret, expiresAt } = await this.store.startEnrolment();
+    return {
+      enrolmentId: id,
+      secret: base32(secret),
+      otpauthUri: otpauthUri(secret),
+      expiresAt: expiresAt.toISOString(),
+    };
+  }
+
+  @Post('totp/confirm')
+  @HttpCode(200)
+  async confirm(
+    @Body(new Zod(TotpConfirmRequestSchema)) body: TotpConfirmRequest,
+    @Res({ passthrough: true }) response: ServerResponse,
+  ): Promise<SessionResponse> {
+    const session = await this.store.confirmEnrolment(body.enrolmentId, body.code, body.device);
+    return this.respond(session, response);
+  }
+
+  private async respond(session: NewSession, response: ServerResponse): Promise<SessionResponse> {
+    response.setHeader('Set-Cookie', refreshCookie(session.deviceToken));
+    return {
+      accessToken: await this.tokens.issue(session),
+      tokenType: 'Bearer',
+      expiresIn: ACCESS_TOKEN_TTL_SECONDS,
+      userId: session.userId,
+      deviceId: session.deviceId,
+      deviceToken: session.deviceToken,
+    };
+  }
+}
