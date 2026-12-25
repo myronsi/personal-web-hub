@@ -115,7 +115,7 @@ release() {
     crash) sed -i "s/'sleep 3600'/'exit 1'/" "$src/infrastructure/compose.yaml" ;;
     crash-loop) sed -i -e "s/'sleep 3600'/'exit 1'/" -e '/healthcheck:/d' -e "/test: \['CMD', 'test'/d" -e '/interval: 1s/d' -e '/retries: 3/d' "$src/infrastructure/compose.yaml" ;;
     crash-late) sed -i -e "s/'sleep 3600'/'sleep 2; exit 1'/" -e '/healthcheck:/d' -e "/test: \['CMD', 'test'/d" -e '/interval: 1s/d' -e '/retries: 3/d' "$src/infrastructure/compose.yaml" ;;
-    quits) sed -i "s/'sleep 3600'/'exit 0'/" "$src/infrastructure/compose.yaml" ;;
+    quits) sed -i -e "s/'sleep 3600'/'exit 0'/" -e '/healthcheck:/d' -e "/test: \['CMD', 'test'/d" -e '/interval: 1s/d' -e '/retries: 3/d' "$src/infrastructure/compose.yaml" ;;
     broken-step) sed -i "s/command: \['sh', '-c', 'exit 0'\]/command: ['sh', '-c', 'exit 1']/" "$src/infrastructure/compose.yaml" ;;
     slow) sed -i 's/interval: 1s/interval: 1h/' "$src/infrastructure/compose.yaml" ;;
   esac
@@ -269,7 +269,7 @@ failed_commit "$crash_late" "app without healthcheck that crashes after 2 s and 
 settings
 failed_commit "$crash_exited" "crashing app that exits 1"
 settings APP_RESTART=on-failure:3
-failed_commit "$quits" "long-running app that exits 0"
+failed_commit "$quits" "long-running app without healthcheck that exits 0"
 settings
 failed_commit "$broken_step" "one-shot step that exits 1"
 
