@@ -9,20 +9,27 @@ import {
 import {
   configureApp,
   createLogger,
+  CurrentPrincipal,
   DATABASE,
   EVENT_BUS,
   LOGGER,
   migrate,
+  TokenIssuer,
   type Database,
+  type Principal,
   type ServiceConfig,
 } from '@hub/service-kit';
 import { createTestConfig, InMemoryBus } from '@hub/service-kit/testing';
-import type { INestApplication } from '@nestjs/common';
+import { Controller, Get, type INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { decodeJwt, decodeProtectedHeader } from 'jose';
+import { decodeJwt, decodeProtectedHeader, importJWK, SignJWT, type JWTPayload } from 'jose';
 import request from 'supertest';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
 import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import {
+  forwardThroughChain,
+  loadTraefikMiddlewares,
+} from '../../../packages/service-kit/test/support/traefik-gateway.js';
 import { AppModule } from '../src/app.module.js';
 import { hotp, TOTP_PERIOD_SECONDS } from '../src/totp.js';
 
@@ -34,6 +41,18 @@ const PASSWORDS = {
 };
 const TOTP_KEY = new Uint8Array(32).fill(3);
 const device = { name: 'Test laptop', platform: 'linux' } as const;
+const middlewares = loadTraefikMiddlewares({ HUB_CORS_ORIGINS: 'tauri://localhost' });
+
+const probeCalls: Principal[] = [];
+
+@Controller('v1/probe')
+class ProbeController {
+  @Get()
+  seen(@CurrentPrincipal() principal: Principal): Principal {
+    probeCalls.push(principal);
+    return principal;
+  }
+}
 
 function fromBase32(text: string): Buffer {
   const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -57,11 +76,42 @@ const codeFor = (secret: string, stepOffset = 0) =>
 describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
   let container: StartedTestContainer;
   let config: ServiceConfig;
+  let pairs: Awaited<ReturnType<typeof createTestConfig>>['pairs'];
   let app: INestApplication;
   const logLines: string[] = [];
 
   const http = () => request(app.getHttpServer());
   const db = () => app.get<Database>(DATABASE);
+
+  async function throughGateway(clientHeaders: Record<string, string>) {
+    const forwarded = await forwardThroughChain(
+      middlewares,
+      'hub-secure',
+      clientHeaders,
+      async (toAuth) => {
+        const response = await http().get('/v1/auth/verify').set(toAuth);
+        if (response.status !== 200) {
+          return undefined;
+        }
+        const headers = response.headers as Record<string, string>;
+        return {
+          'X-Hub-User-Id': headers['x-hub-user-id'] ?? '',
+          'X-Hub-Device-Id': headers['x-hub-device-id'] ?? '',
+          'X-Hub-Identity': headers['x-hub-identity'] ?? '',
+        };
+      },
+    );
+    return forwarded ? http().get('/v1/probe').set(forwarded) : undefined;
+  }
+
+  async function signed(service: string, claims: JWTPayload, typ: string, ttl = '600s') {
+    return new SignJWT(claims)
+      .setProtectedHeader({ alg: 'EdDSA', kid: service, typ })
+      .setIssuedAt()
+      .setExpirationTime(ttl)
+      .setJti(randomUUID())
+      .sign(await importJWK(pairs[service]!.privateJwk, 'EdDSA'));
+  }
 
   async function enrol() {
     const response = await http().post('/v1/auth/totp/enrol');
@@ -87,7 +137,7 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
       .withExposedPorts(5432)
       .withWaitStrategy(Wait.forSuccessfulCommand('pg_isready -h 127.0.0.1 -U hub_admin -d hub'))
       .start();
-    ({ config } = await createTestConfig('auth'));
+    ({ config, pairs } = await createTestConfig('auth'));
     const url = new URL(`postgres://${container.getHost()}/hub`);
     url.port = String(container.getMappedPort(5432));
     url.username = 'svc_auth';
@@ -102,6 +152,7 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
     });
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule.register({ config, totpKey: TOTP_KEY, background: false })],
+      controllers: [ProbeController],
     })
       .overrideProvider(EVENT_BUS)
       .useValue(new InMemoryBus())
@@ -201,6 +252,64 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
     });
     expect(claims).not.toHaveProperty('act');
     expect((claims.exp ?? 0) - (claims.iat ?? 0)).toBe(600);
+  });
+
+  it('lets a valid access token through the gateway with the verified identity', async () => {
+    const before = probeCalls.length;
+    const response = await throughGateway({ Authorization: `Bearer ${session.accessToken}` });
+    expect(response?.status).toBe(200);
+    expect(probeCalls.slice(before)).toEqual([
+      { kind: 'user', userId: session.userId, deviceId: session.deviceId },
+    ]);
+    const verify = await http()
+      .get('/v1/auth/verify')
+      .set('Authorization', `Bearer ${session.accessToken}`);
+    expect(decodeJwt(verify.headers['x-hub-identity'] as string)).not.toHaveProperty('act');
+  });
+
+  it('never lets a forged, expired or wrong kind of token reach a service', async () => {
+    const claims = { iss: 'auth', aud: 'hub-access', kind: 'access', sub: session.userId };
+    const access = { ...claims, did: session.deviceId };
+    const identity = await (
+      await TokenIssuer.create('auth', pairs.auth!.privateJwk)
+    ).issueIdentityAssertion({ userId: session.userId, deviceId: session.deviceId });
+    const serviceToken = await (
+      await TokenIssuer.create('ai', pairs.ai!.privateJwk)
+    ).issueServiceToken({ audience: 'auth' });
+    const refused: Record<string, Record<string, string>> = {
+      'no credentials': {},
+      'garbage token': { Authorization: 'Bearer not.a.token' },
+      'not a bearer token': { Authorization: `Basic ${session.accessToken}` },
+      'signed by another key': {
+        Authorization: `Bearer ${await signed('ai', { ...access, iss: 'auth' }, 'at+jwt')}`,
+      },
+      expired: { Authorization: `Bearer ${await signed('auth', access, 'at+jwt', '-60s')}` },
+      'identity assertion as access token': { Authorization: `Bearer ${identity}` },
+      'audience of identity assertions': {
+        Authorization: `Bearer ${await signed('auth', { ...access, aud: 'hub' }, 'at+jwt')}`,
+      },
+      'with an act claim': {
+        Authorization: `Bearer ${await signed('auth', { ...access, act: { sub: 'x' } }, 'at+jwt')}`,
+      },
+      'without a device': { Authorization: `Bearer ${await signed('auth', claims, 'at+jwt')}` },
+      'plain JWT type': { Authorization: `Bearer ${await signed('auth', access, 'JWT')}` },
+      'service token': { Authorization: `Bearer ${serviceToken}` },
+      'refresh cookie only': { Cookie: `hub_refresh=${session.deviceToken}` },
+      'forged identity headers': {
+        'X-Hub-User-Id': session.userId,
+        'X-Hub-Device-Id': session.deviceId,
+        'X-Hub-Identity': identity,
+      },
+    };
+    const before = probeCalls.length;
+    for (const [name, headers] of Object.entries(refused)) {
+      const response = await throughGateway(headers);
+      expect(response, name).toBeUndefined();
+      const direct = await http().get('/v1/auth/verify').set(headers);
+      expect(direct.status, name).toBe(401);
+      expect(direct.headers['content-type'], name).toMatch(/application\/problem\+json/);
+    }
+    expect(probeCalls.length).toBe(before);
   });
 
   it('writes no secret, code or token into the log', () => {
