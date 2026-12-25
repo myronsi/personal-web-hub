@@ -1,3 +1,4 @@
+import { HEADERS } from '@hub/contracts';
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   AUTH_ROUTES,
@@ -7,8 +8,8 @@ import {
   type TotpConfirmRequest,
   type TotpEnrolmentResponse,
 } from '@hub/contracts/api/auth';
-import { Public, ZodValidationPipe as Zod } from '@hub/service-kit';
-import { Body, Controller, HttpCode, Inject, Post, Res } from '@nestjs/common';
+import { ProblemError, Public, TokenIssuer, ZodValidationPipe as Zod } from '@hub/service-kit';
+import { Body, Controller, Get, Headers, HttpCode, Inject, Post, Res } from '@nestjs/common';
 import type { ServerResponse } from 'node:http';
 import { AccessTokens } from './access-token.js';
 import { AuthStore, type NewSession } from './auth.store.js';
@@ -26,6 +27,7 @@ export class AuthController {
   constructor(
     @Inject(AuthStore) private readonly store: AuthStore,
     @Inject(AccessTokens) private readonly tokens: AccessTokens,
+    @Inject(TokenIssuer) private readonly issuer: TokenIssuer,
   ) {}
 
   @Post('totp/enrol')
@@ -48,6 +50,21 @@ export class AuthController {
   ): Promise<SessionResponse> {
     const session = await this.store.confirmEnrolment(body.enrolmentId, body.code, body.device);
     return this.respond(session, response);
+  }
+
+  @Get('verify')
+  async verify(
+    @Headers(HEADERS.authorization) authorization: string | undefined,
+    @Res({ passthrough: true }) response: ServerResponse,
+  ): Promise<void> {
+    const token = /^Bearer ([A-Za-z0-9_.-]+)$/.exec(authorization ?? '')?.[1];
+    const identity = token === undefined ? undefined : await this.tokens.verify(token);
+    if (!identity) {
+      throw ProblemError.unauthenticated('Invalid or expired access token');
+    }
+    response.setHeader(HEADERS.userId, identity.userId);
+    response.setHeader(HEADERS.deviceId, identity.deviceId);
+    response.setHeader(HEADERS.identity, await this.issuer.issueIdentityAssertion(identity));
   }
 
   private async respond(session: NewSession, response: ServerResponse): Promise<SessionResponse> {
