@@ -113,6 +113,18 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
       .sign(await importJWK(pairs[service]!.privateJwk, 'EdDSA'));
   }
 
+  const login = (code: string) =>
+    http()
+      .post('/v1/auth/login')
+      .send({ code, device: { name: 'Phone', platform: 'android' } });
+
+  const audit = async () =>
+    (
+      await db().query<{ type: string; data: Record<string, string> }>(
+        'SELECT type, data FROM audit_log ORDER BY id',
+      )
+    ).rows.map(({ type, data }) => `${type} ${data.reason ?? data.method ?? data.platform}`);
+
   async function enrol() {
     const response = await http().post('/v1/auth/totp/enrol');
     expect(response.status).toBe(201);
@@ -173,6 +185,8 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
   const codes: string[] = [];
   let session: SessionResponse;
   let ownerSecret: string;
+  let ownerCode: string;
+  let second: SessionResponse;
 
   it('enrols the first device and signs it in with a code', async () => {
     const replaced = await enrol();
@@ -238,32 +252,9 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
     const winner = answers.find(({ status }) => status === 200);
     session = SessionResponseSchema.parse(winner?.body);
     ownerSecret = kept?.secret ?? '';
+    ownerCode = code;
     secrets.push(...parallel.map(({ secret }) => secret), session.deviceToken, session.accessToken);
     codes.push(code);
-  });
-
-  it('keeps the TOTP secret encrypted and the device token hashed', async () => {
-    const tables = ['users', 'totp_enrolments', 'totp_credentials', 'devices'];
-    const rows = await Promise.all(
-      tables.map(async (table) => (await db().query(`SELECT * FROM ${table}`)).rows),
-    );
-    const stored = JSON.stringify(rows, (_key, value: unknown) =>
-      Buffer.isBuffer(value) ? value.toString('base64url') : value,
-    );
-    for (const secret of secrets) {
-      expect(stored).not.toContain(secret);
-    }
-    const raw = fromBase32(ownerSecret);
-    expect(stored).not.toContain(raw.toString('base64url'));
-    expect(stored).not.toContain(raw.toString('hex'));
-    const { rows: hashes } = await db().query<{ token_hash: Buffer }>(
-      'SELECT token_hash FROM devices WHERE id = $1',
-      [session.deviceId],
-    );
-    expect(hashes[0]?.token_hash).toHaveLength(32);
-    expect(hashes[0]?.token_hash).toEqual(
-      createHash('sha256').update(session.deviceToken).digest(),
-    );
   });
 
   it('issues a 10 minute access token for the device, without act', () => {
@@ -340,6 +331,99 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
       expect(direct.headers['content-type'], name).toMatch(/application\/problem\+json/);
     }
     expect(probeCalls.length).toBe(before);
+  });
+
+  it('signs in a second device with a new code, and a code works once', async () => {
+    expect((await login(ownerCode)).status).toBe(401);
+    expect((await login('12345')).status).toBe(400);
+    const code = codeFor(ownerSecret, 1);
+    const response = await login(code);
+    expect(response.status).toBe(200);
+    expect((await login(code)).status).toBe(401);
+    codes.push(code);
+    second = SessionResponseSchema.parse(response.body);
+    expect(second.userId).toBe(session.userId);
+    expect(second.deviceId).not.toBe(session.deviceId);
+    expect(response.headers['set-cookie']?.[0]).toContain(`hub_refresh=${second.deviceToken};`);
+    const probe = await throughGateway({ Authorization: `Bearer ${second.accessToken}` });
+    expect(probe?.body).toMatchObject({ deviceId: second.deviceId });
+    secrets.push(second.deviceToken, second.accessToken);
+    expect(await audit()).toEqual([
+      'auth.login.failed invalid_code',
+      'auth.device.registered linux',
+      'auth.login.succeeded totp',
+      'auth.device.registered linux',
+      'auth.login.succeeded totp',
+      'auth.login.failed invalid_code',
+      'auth.device.registered android',
+      'auth.login.succeeded totp',
+      'auth.login.failed invalid_code',
+    ]);
+    const pairs = async (sql: string) =>
+      (await db().query<{ type: string; data: unknown }>(sql)).rows
+        .map(({ type, data }) => JSON.stringify([type, data]))
+        .sort();
+    expect(await pairs("SELECT type, payload -> 'data' AS data FROM outbox")).toEqual(
+      await pairs('SELECT type, data FROM audit_log'),
+    );
+  });
+
+  it('locks sign-in for 15 minutes after five wrong codes, even for the right code', async () => {
+    await db().query("UPDATE audit_log SET at = at - interval '16 minutes'");
+    await db().query('UPDATE totp_credentials SET last_step = 0');
+    const wrong = codeFor(ownerSecret, 10);
+    const statuses = await Promise.all(Array.from({ length: 8 }, () => login(wrong)));
+    expect(statuses.map(({ status }) => status).sort()).toEqual([
+      401, 401, 401, 401, 401, 429, 429, 429,
+    ]);
+    const locked = await login(codeFor(ownerSecret));
+    expect(locked.status).toBe(429);
+    expect(locked.headers['content-type']).toMatch(/application\/problem\+json/);
+    expect(Number(locked.headers['retry-after'])).toBeGreaterThan(890);
+    expect(Number(locked.headers['retry-after'])).toBeLessThanOrEqual(900);
+    const confirm = await http()
+      .post('/v1/auth/totp/confirm')
+      .send({ enrolmentId: randomUUID(), code: codeFor(ownerSecret), device });
+    expect(confirm.status).toBe(429);
+    expect((await audit()).slice(-5)).toEqual(Array<string>(5).fill('auth.login.failed locked'));
+    await db().query(
+      "UPDATE audit_log SET at = at - interval '15 minutes' WHERE data ->> 'reason' = 'invalid_code'",
+    );
+    const unlocked = await login(codeFor(ownerSecret));
+    expect(unlocked.status).toBe(200);
+    const last = SessionResponseSchema.parse(unlocked.body);
+    secrets.push(last.deviceToken, last.accessToken);
+  });
+
+  it('keeps the TOTP secret encrypted and the device token hashed', async () => {
+    const tables = [
+      'users',
+      'totp_enrolments',
+      'totp_credentials',
+      'devices',
+      'audit_log',
+      'outbox',
+    ];
+    const rows = await Promise.all(
+      tables.map(async (table) => (await db().query(`SELECT * FROM ${table}`)).rows),
+    );
+    const stored = JSON.stringify(rows, (_key, value: unknown) =>
+      Buffer.isBuffer(value) ? value.toString('base64url') : value,
+    );
+    for (const secret of secrets) {
+      expect(stored).not.toContain(secret);
+    }
+    const raw = fromBase32(ownerSecret);
+    expect(stored).not.toContain(raw.toString('base64url'));
+    expect(stored).not.toContain(raw.toString('hex'));
+    const { rows: hashes } = await db().query<{ token_hash: Buffer }>(
+      'SELECT token_hash FROM devices WHERE id = $1',
+      [session.deviceId],
+    );
+    expect(hashes[0]?.token_hash).toHaveLength(32);
+    expect(hashes[0]?.token_hash).toEqual(
+      createHash('sha256').update(session.deviceToken).digest(),
+    );
   });
 
   it('writes no secret, code or token into the log', () => {
