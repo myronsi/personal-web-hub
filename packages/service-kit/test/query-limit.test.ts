@@ -1,6 +1,8 @@
+import { Test } from '@nestjs/testing';
 import { pino } from 'pino';
-import { describe, expect, it, vi } from 'vitest';
-import { PgDatabase } from '../src/index.js';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
+import { DATABASE, EVENT_BUS, migrate, PgDatabase, ServiceKitModule } from '../src/index.js';
+import { createTestConfig, InMemoryBus } from '../src/testing/index.js';
 import { DatabaseUnavailableError } from '../src/db/errors.js';
 import { toProblem } from '../src/problem/problem.filter.js';
 
@@ -25,7 +27,44 @@ function databaseFailingOn(failures: Record<string, Error>) {
 
 const unanswered = () => new Error('Query read timeout');
 
+async function configWithLimit(queryTimeoutMs: number) {
+  const { config } = await createTestConfig('records');
+  config.database = { ...config.database, queryTimeoutMs };
+  return config;
+}
+
 describe('client-side query limit', () => {
+  it('gives the pool of the module the configured limit', async () => {
+    const config = await configWithLimit(1500);
+    const moduleRef = await Test.createTestingModule({
+      imports: [ServiceKitModule.forRoot({ config })],
+    })
+      .overrideProvider(EVENT_BUS)
+      .useValue(new InMemoryBus())
+      .compile();
+
+    expect(moduleRef.get<PgDatabase>(DATABASE).pool.options.query_timeout).toBe(1500);
+    await moduleRef.close();
+  });
+
+  it('runs migrations on a pool without the limit', async () => {
+    let limit: unknown;
+    const transaction = vi.spyOn(PgDatabase.prototype, 'transaction').mockImplementation(function (
+      this: PgDatabase,
+    ) {
+      limit = this.pool.options.query_timeout;
+      return Promise.resolve([] as never);
+    });
+
+    onTestFinished(() => {
+      transaction.mockRestore();
+    });
+
+    await migrate(await configWithLimit(1500));
+
+    expect(limit).toBe(0);
+  });
+
   it('says the write may apply when COMMIT is not answered', async () => {
     const { client, write, sent } = databaseFailingOn({ COMMIT: unanswered() });
 

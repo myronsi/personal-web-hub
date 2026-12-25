@@ -1,7 +1,4 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer, type AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { Test } from '@nestjs/testing';
@@ -349,21 +346,6 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
     await expect.poll(() => handled, { timeout: 30_000, interval: 250 }).toContain(first.id);
     const second = await enqueue();
     await expect.poll(() => handled, { timeout: 30_000, interval: 250 }).toContain(second.id);
-  });
-
-  it('migrations are not cut by the query limit', async () => {
-    const directory = await mkdtemp(join(tmpdir(), 'hub-slow-migration-'));
-    onTestFinished(() => rm(directory, { recursive: true, force: true }));
-    await writeFile(join(directory, '9001_slow.sql'), 'SELECT pg_sleep(0.5);');
-    const { config } = await createTestConfig('records', {
-      database: {
-        url: url('svc_records', SERVICES.records),
-        schema: 'records',
-        queryTimeoutMs: 100,
-      },
-    });
-
-    await expect(migrate(config, directory)).resolves.toContain('9001_slow');
   });
 
   it('a running service survives a Postgres restart', async () => {

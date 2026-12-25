@@ -32,6 +32,11 @@ describe('loadServiceConfig', () => {
     expect(config.database.connectTimeoutMs).toBe(1500);
   });
 
+  it('reads the database query limit', async () => {
+    const config = loadServiceConfig(await env({ DATABASE_QUERY_TIMEOUT_MS: '1500' }));
+    expect(config.database.queryTimeoutMs).toBe(1500);
+  });
+
   it('names invalid variables without printing their values', async () => {
     const secretish = 'postgres-url-that-must-not-appear';
     try {
