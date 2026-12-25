@@ -349,7 +349,7 @@ describe.skipIf(!inject('dockerAvailable'))('records notes on real Postgres', ()
     expect((await api('post', '/v1/records', both, body)).status).toBe(401);
   });
 
-  it('user token with act claim: act ignored, owner is the token user', async () => {
+  it('refuses a user token with an act claim (ADR 042)', async () => {
     const assertion = await new SignJWT({ kind: 'user', did: 'device-1', act: { sub: 'user-b' } })
       .setProtectedHeader({ alg: TOKEN_ALGORITHM, kid: 'auth', typ: 'JWT' })
       .setIssuer('auth')
@@ -365,8 +365,10 @@ describe.skipIf(!inject('dockerAvailable'))('records notes on real Postgres', ()
       'x-hub-identity': assertion,
     };
     const created = await api('post', '/v1/records', headers, noteRequest('Mine'));
-    expect(created.body).toMatchObject({ createdBy: 'user' });
-    expect((await api('get', `/v1/records/${created.body.id}`, 'user-b')).status).toBe(404);
+    expect(created.status).toBe(401);
+    expect(created.body).toMatchObject({ detail: 'Invalid or expired credentials' });
+    expect(created.body).not.toHaveProperty('act');
+    expect(JSON.stringify(created.body)).not.toContain('user-b');
   });
 
   it('writes neither the record nor its event when the transaction rolls back', async () => {

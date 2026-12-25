@@ -59,6 +59,23 @@ describe('request context', () => {
 });
 
 describe('logger', () => {
+  it('redacts the device token, the otpauth URI and the refresh cookie', () => {
+    const { lines, stream } = capture();
+    const logger = createLogger({ service: 'auth', destination: stream });
+    const marker = 'invented-secret-9c1d';
+    logger.info({
+      deviceToken: marker,
+      body: { otpauthUri: `otpauth://totp/hub?secret=${marker}` },
+      cookies: { hub_refresh: marker, HUB_REFRESH: marker },
+    });
+    expect(JSON.stringify(lines)).not.toContain(marker);
+    expect(lines[0]).toMatchObject({
+      deviceToken: '[redacted]',
+      body: { otpauthUri: '[redacted]' },
+      cookies: { hub_refresh: '[redacted]', HUB_REFRESH: '[redacted]' },
+    });
+  });
+
   it('keeps the row data of a database error out of the log', async () => {
     const marker = 'invented-marker-7f3a';
     const db = await PgliteDatabase.create('records');
