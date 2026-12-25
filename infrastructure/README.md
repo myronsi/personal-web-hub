@@ -235,8 +235,10 @@ Only if that pull is refused, switch the package to public by hand. This cannot 
 `deploy/check-compose.py` reads `docker compose config --format json` with every profile and
 fails when the memory limits of all services add up to 6 GiB or more, when a service has no
 memory limit, when a port is published on every address (empty host IP, `0.0.0.0`, `::`) or on
-80 or 443 (the public sites on the server), or when the project is not `personal-web-hub`
-(Traefik's labels name the network `personal-web-hub_edge`). It prints numbers and names only,
+80 or 443 (the public sites on the server), when the project is not `personal-web-hub`
+(Traefik's labels name the network `personal-web-hub_edge`), or when a service other than a
+`-migrate` step gets a connection string of an owner role `own_<service>` in its environment
+(ADR 041; on the server this also catches a wrong value in `.env`). It prints numbers and names only,
 never the configuration, which holds secrets. `deploy/test/check-compose.sh` runs it in the
 integration job against the real file and against wrong values.
 

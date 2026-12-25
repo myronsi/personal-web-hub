@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 import ipaddress
 import json
+import re
 import sys
 
 PROJECT = "personal-web-hub"
 MIB = 1024**2
 MEMORY_BUDGET = 6 * 1024**3
 SITE_PORTS = {"80", "443"}
+OWNER_CONNECTION = re.compile(r"://own_[a-z][a-z0-9_]*[:@/]")
 TAILNET = [ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48")]
 
 try:
@@ -25,6 +27,10 @@ for name, service in sorted(config["services"].items()):
         problems.append(f"{name} has no memory limit")
     else:
         total += int(limit)
+    if not name.endswith("-migrate"):
+        for variable, value in sorted((service.get("environment") or {}).items()):
+            if value and OWNER_CONNECTION.search(value):
+                problems.append(f"{name} has the connection of an owner role in {variable}: only a -migrate step may use one")
     if service.get("network_mode") == "host":
         problems.append(f"{name} uses the host network")
     for port in service.get("ports", []):

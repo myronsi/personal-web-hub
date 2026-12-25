@@ -70,6 +70,16 @@ extra_files="-f $work/no-limit.yaml" expect_fail "service without memory limit" 
 printf 'services:\n  records-migrate:\n    mem_limit: !reset null\n' >"$work/no-step-limit.yaml"
 extra_files="-f $work/no-step-limit.yaml" expect_fail "migration step without memory limit" "records-migrate has no memory limit"
 
+owners=(AUTH_OWNER_DATABASE_URL=postgres://own_auth@postgres:5432/hub RECORDS_OWNER_DATABASE_URL=postgres://own_records@postgres:5432/hub)
+expect_pass "owner connections in the migration steps" "${owners[@]}"
+expect_fail "an owner connection in .env for a service" "auth has the connection of an owner role in DATABASE_URL" "${owners[@]}" AUTH_DATABASE_URL=postgres://own_auth@postgres:5432/hub
+if grep -q "postgres://" "$work/out"; then
+  echo "FAIL the refusal prints the connection string"
+  failures=$((failures + 1))
+fi
+printf 'services:\n  records:\n    environment:\n      DATABASE_URL: ${RECORDS_OWNER_DATABASE_URL:-}\n' >"$work/owner.yaml"
+extra_files="-f $work/owner.yaml" expect_fail "a service given the owner variable" "records has the connection of an owner role in DATABASE_URL" "${owners[@]}"
+
 printf 'services:\n  traefik:\n    network_mode: host\n    ports: !reset []\n    networks: !reset []\n' >"$work/host.yaml"
 extra_files="-f $work/host.yaml" expect_fail "host network" "traefik uses the host network"
 
