@@ -43,7 +43,7 @@ expect_fail() {
 }
 
 expect_pass "defaults stay within the limits"
-grep -q 'memory limits: 5036.0 MiB of 6144 MiB' "$work/out" || {
+grep -q 'memory limits: 5388.0 MiB of 6144 MiB' "$work/out" || {
   echo "FAIL defaults: memory sum line missing"
   cat "$work/out"
   failures=$((failures + 1))
@@ -55,8 +55,8 @@ expect_fail "just above the Tailscale range" "traefik publishes 8080 on 100.128.
 expect_fail "just below the Tailscale range" "traefik publishes 8080 on 100.63.255.255" HUB_BIND_ADDRESS=100.63.255.255
 expect_fail "a host name is refused" "no compose configuration to check" HUB_BIND_ADDRESS=localhost
 expect_fail "a bare 0 is refused" "no compose configuration to check" HUB_BIND_ADDRESS=0
-expect_pass "memory sum just under 6 GiB" LLM_MEMORY_LIMIT=4607m
-expect_fail "memory sum of 6 GiB" "memory limits: 6144.0 MiB of 6144 MiB" LLM_MEMORY_LIMIT=4608m
+expect_pass "memory sum just under 6 GiB" LLM_MEMORY_LIMIT=4255m
+expect_fail "memory sum of 6 GiB" "memory limits: 6144.0 MiB of 6144 MiB" LLM_MEMORY_LIMIT=4256m
 expect_fail "port bound to every address" "traefik publishes 8080 on 0.0.0.0" HUB_BIND_ADDRESS=0.0.0.0
 expect_fail "port bound to every IPv6 address" "traefik publishes 8080 on ::" HUB_BIND_ADDRESS=::
 expect_fail "every IPv6 address written out" "traefik publishes 8080 on 0:0:0:0:0:0:0:0" HUB_BIND_ADDRESS=0:0:0:0:0:0:0:0
@@ -71,7 +71,7 @@ printf 'services:\n  traefik:\n    network_mode: host\n    ports: !reset []\n   
 extra_files="-f $work/host.yaml" expect_fail "host network" "traefik uses the host network"
 
 printf 'services:\n  records:\n    mem_limit: 269064602\n' >"$work/fractions.yaml"
-extra_files="-f $work/fractions.yaml" expect_fail "fractions of MiB add up to 6 GiB" "memory limits reach 6144.2 MiB" LLM_MEMORY_LIMIT=4831418778
+extra_files="-f $work/fractions.yaml" expect_fail "fractions of MiB add up to 6 GiB" "memory limits reach 6144.2 MiB" LLM_MEMORY_LIMIT=4462320026
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures check(s) failed"

@@ -100,8 +100,10 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-hub}
       POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
       HUB_SERVICES: auth ai records notifications
+      HUB_OWNER_SERVICES: auth
       HUB_BUS_DB_PASSWORD: ${HUB_BUS_DB_PASSWORD:-}
       AUTH_DB_PASSWORD: ${AUTH_DB_PASSWORD:-}
+      AUTH_OWNER_DB_PASSWORD: ${AUTH_OWNER_DB_PASSWORD:-}
       AI_DB_PASSWORD: ${AI_DB_PASSWORD:-}
       RECORDS_DB_PASSWORD: ${RECORDS_DB_PASSWORD:-}
       NOTIFICATIONS_DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD:-}
@@ -147,6 +149,51 @@ services:
       timeout: 5s
       retries: 3
       start_period: 120s
+
+  auth-migrate:
+    <<: *service
+    image: ghcr.io/myronsi/hub-auth:${HUB_IMAGE_TAG:-dev}
+    command: ['node', 'dist/migrate.js']
+    restart: 'no'
+    mem_limit: 96m
+    healthcheck:
+      disable: true
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_CONNECT_TIMEOUT_MS: ${DATABASE_CONNECT_TIMEOUT_MS:-3000}
+      SERVICE_NAME: auth
+      DATABASE_URL: ${AUTH_OWNER_DATABASE_URL:-}
+    networks: [backend]
+
+  auth:
+    <<: *service
+    image: ghcr.io/myronsi/hub-auth:${HUB_IMAGE_TAG:-dev}
+    build:
+      context: ..
+      dockerfile: services/auth/Dockerfile
+      labels:
+        org.opencontainers.image.source: https://github.com/myronsi/personal-web-hub
+    depends_on:
+      postgres:
+        condition: service_healthy
+      auth-migrate:
+        condition: service_completed_successfully
+    environment:
+      <<: *service-env
+      SERVICE_NAME: auth
+      DATABASE_URL: ${AUTH_DATABASE_URL:-}
+      SERVICE_JWT_PRIVATE_JWK: ${AUTH_JWT_PRIVATE_JWK:-}
+      AUTH_TOTP_KEY: ${AUTH_TOTP_KEY:-}
+    networks: [edge, backend]
+    labels:
+      traefik.enable: 'true'
+      traefik.docker.network: personal-web-hub_edge
+      traefik.http.services.auth.loadbalancer.server.port: '3000'
+      traefik.http.routers.auth-public.rule: Path(`/v1/auth/totp/enrol`) || Path(`/v1/auth/totp/confirm`) || Path(`/v1/auth/login`) || Path(`/v1/auth/refresh`)
+      traefik.http.routers.auth-public.entrypoints: web
+      traefik.http.routers.auth-public.middlewares: hub-public@file
+      traefik.http.routers.auth-public.service: auth
 
   records:
     <<: *service
