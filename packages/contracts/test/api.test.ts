@@ -26,7 +26,8 @@ const ids = { userId: 'u1', deviceId: 'd1' };
 const session = { ...token, ...ids, deviceToken } satisfies auth.SessionResponse;
 const refresh = { deviceToken } satisfies auth.RefreshRequest;
 const cookies = { hub_refresh: deviceToken } satisfies auth.RefreshCookies;
-const create = { type: 'note', fields } satisfies records.CreateNoteRequest;
+const noteId = '0193f4a8-6c1e-7b2a-9d3f-2a7c5e8b1d40';
+const create = { id: noteId, type: 'note', fields } satisfies records.CreateNoteRequest;
 const update = { baseRevision: 1, fields: { body: 'Three.' } } satisfies records.UpdateNoteRequest;
 const params = { id } satisfies records.RecordIdParams;
 const query = { limit: 50, cursor: 'c1' } satisfies records.ListQuery;
@@ -62,6 +63,20 @@ describe('M1 REST schemas', () => {
   it.each(cases)('%s: the valid example passes, the invalid fails', (_, schema, valid, change) => {
     expect(schema.safeParse(valid).success).toBe(true);
     expect(schema.safeParse({ ...valid, ...change }).success).toBe(false);
+  });
+
+  it('takes a new note only with a lowercase UUIDv7 as its id', () => {
+    const accepts = (value: unknown) =>
+      records.CreateNoteRequestSchema.safeParse({ ...create, id: value }).success;
+    const refused = [undefined, noteId.toUpperCase(), noteId.replace('-7', '-4'), id];
+    expect(refused.map(accepts)).toEqual([false, false, false, false]);
+  });
+
+  it('documents both answers to a create and the conflict', () => {
+    const create = generateApiDocument('0.1.0').paths?.['/v1/records']?.post;
+    expect(Object.keys(create?.responses ?? {})).toEqual(
+      expect.arrayContaining(['200', '201', '409']),
+    );
   });
 
   it('refuses NUL and lone surrogates that Postgres cannot store, keeps emoji and CJK', () => {

@@ -3,12 +3,20 @@ services:
     image: ${HUB_TEST_REGISTRY:-}/hub-test:${HUB_IMAGE_TAG:-dev}
     build: .
     command: ['sleep', '3600']
-    mem_limit: 32m
+    mem_limit: ${APP_MEMORY:-32m}
     networks: [edge]
+    ports:
+      - 127.0.0.1:${APP_PORT:-}:8080
     healthcheck:
       test: ['CMD', 'test', '-f', '/healthy']
       interval: 1s
       retries: 3
+
+  side:
+    image: ${SIDE_IMAGE:-busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028}
+    command: ['sleep', '3600']
+    mem_limit: 16m
+    networks: [edge]
 
 networks:
   edge: {}
