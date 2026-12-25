@@ -107,7 +107,7 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
   async function signed(service: string, claims: JWTPayload, typ: string, ttl = '600s') {
     return new SignJWT(claims)
       .setProtectedHeader({ alg: 'EdDSA', kid: service, typ })
-      .setIssuedAt()
+      .setIssuedAt(claims.iat)
       .setExpirationTime(ttl)
       .setJti(randomUUID())
       .sign(await importJWK(pairs[service]!.privateJwk, 'EdDSA'));
@@ -313,6 +313,9 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
         Authorization: `Bearer ${await signed('ai', { ...access, iss: 'auth' }, 'at+jwt')}`,
       },
       expired: { Authorization: `Bearer ${await signed('auth', access, 'at+jwt', '-60s')}` },
+      'issued 11 minutes ago, not yet expired': {
+        Authorization: `Bearer ${await signed('auth', { ...access, iat: Math.floor(Date.now() / 1000) - 660 }, 'at+jwt')}`,
+      },
       'identity assertion as access token': { Authorization: `Bearer ${identity}` },
       'audience of identity assertions': {
         Authorization: `Bearer ${await signed('auth', { ...access, aud: 'hub' }, 'at+jwt')}`,
