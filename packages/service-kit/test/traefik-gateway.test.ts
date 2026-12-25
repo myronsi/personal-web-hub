@@ -71,7 +71,7 @@ describe('Traefik chains in middlewares.yml', () => {
     ]);
     expect(cors.accessControlAllowOriginList).not.toContain('*');
     expect(cors.accessControlAllowHeaders).toContain('Authorization');
-    expect(cors.accessControlAllowHeaders).toContain('Idempotency-Key');
+    expect(cors.accessControlAllowHeaders).not.toContain('Idempotency-Key');
   });
 
   it('answers CORS before ForwardAuth, so preflight requests need no token', () => {

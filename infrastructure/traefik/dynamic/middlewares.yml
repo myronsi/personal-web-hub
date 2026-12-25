@@ -32,7 +32,7 @@ http:
         accessControlAllowOriginList: {{ env "HUB_CORS_ORIGINS" | splitList "," | toJson }}
         accessControlAllowMethods: [GET, POST, PUT, PATCH, DELETE, OPTIONS]
         accessControlAllowHeaders:
-          [Authorization, Content-Type, Idempotency-Key, If-Match, Last-Event-ID, Traceparent, X-Request-Id]
+          [Authorization, Content-Type, If-Match, Last-Event-ID, Traceparent, X-Request-Id]
         accessControlExposeHeaders: [ETag, Location, Retry-After, X-Request-Id]
         accessControlAllowCredentials: true
         accessControlMaxAge: 600

@@ -129,7 +129,7 @@ describe('unknown claims', () => {
     for (const extra of [{ act: { sub: 'user-2' } }, { scope: 'records:write' }, { admin: true }]) {
       await expect(
         records.verifyIdentityAssertion(await signedBy('auth', { ...claims, ...extra })),
-      ).rejects.toThrow(TokenVerificationError);
+      ).rejects.toThrow('Token rejected: unexpected claims');
     }
   });
 
@@ -137,10 +137,18 @@ describe('unknown claims', () => {
     const claims = { iss: 'ai', sub: 'ai', aud: 'records', kind: 'service' };
     const records = await verifier('records');
     await expect(records.verifyServiceToken(await signedBy('ai', claims))).resolves.toBeTruthy();
-    for (const extra of [{ did: 'device-1' }, { admin: true }]) {
+    await expect(
+      records.verifyServiceToken(await signedBy('ai', { ...claims, act: { sub: 'user-1' } })),
+    ).resolves.toBeTruthy();
+    for (const extra of [
+      { did: 'device-1' },
+      { admin: true },
+      { act: { sub: 'user-1', admin: true } },
+      { act: { sub: 'user-1', act: { sub: 'user-2' } } },
+    ]) {
       await expect(
         records.verifyServiceToken(await signedBy('ai', { ...claims, ...extra })),
-      ).rejects.toThrow(TokenVerificationError);
+      ).rejects.toThrow('Token rejected: unexpected claims');
     }
   });
 });
