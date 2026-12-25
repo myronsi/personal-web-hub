@@ -10,7 +10,7 @@ export const TOKEN_ALGORITHM = 'EdDSA';
 
 const numericDate = z.number().int().nonnegative();
 
-export const IdentityAssertionClaimsSchema = z.object({
+export const IdentityAssertionClaimsSchema = z.strictObject({
   iss: z.literal(IDENTITY_ASSERTION_ISSUER),
   aud: z.literal(IDENTITY_ASSERTION_AUDIENCE),
   kind: z.literal('user'),
@@ -24,7 +24,7 @@ export type IdentityAssertionClaims = z.infer<typeof IdentityAssertionClaimsSche
 
 export const SCOPE_PATTERN = /^[a-z][a-z0-9-]*:[a-z][a-z0-9_.-]*$/;
 
-export const ServiceTokenClaimsSchema = z.object({
+export const ServiceTokenClaimsSchema = z.strictObject({
   iss: ServiceNameSchema,
   sub: ServiceNameSchema,
   aud: ServiceNameSchema,
