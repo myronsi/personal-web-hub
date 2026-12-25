@@ -42,7 +42,11 @@ with tarfile.open(archive) as tar:
             continue
         member.name = "/".join(parts[1:])
         members.append(member)
-    tar.extractall(target, members=members, filter="data")
+    try:
+        tar.extractall(target, members=members, filter="data")
+    except getattr(tarfile, "FilterError", ()) as error:
+        print(error)
+        sys.exit(3)
 if not (target / "infrastructure" / "compose.yaml").is_file():
     sys.exit("no infrastructure/compose.yaml in the tarball")
 PY
@@ -59,6 +63,15 @@ compose() {
 
 start() {
   compose "$1" up -d --no-build --pull never --remove-orphans --wait --wait-timeout "$health_timeout"
+}
+
+last_line() {
+  printf '%s' "${1##*$'\n'}"
+}
+
+failed_health() {
+  compose "$1" ps -a --format '{{.State}} {{.ExitCode}} {{.Health}}' 2>/dev/null |
+    grep -Eq '^(restarting|dead) |^exited [1-9]|unhealthy$'
 }
 
 remove_old() {
@@ -89,10 +102,15 @@ if ! curl -fsSL --max-time 120 -o "$archive" "$api/repos/$HUB_REPOSITORY/tarball
   echo "tarball of $sha not reachable, trying again at the next run"
   exit 0
 fi
-if ! extract_infrastructure "$archive" "$release"; then
+if error="$(extract_infrastructure "$archive" "$release" 2>&1)"; then
+  :
+elif [ $? -eq 3 ]; then
   rm -rf "$release"
-  echo "$sha" >>"$state/failed"
-  echo "commit $sha has no usable infrastructure folder, marked failed"
+  echo "security refusal: the tarball of $sha holds an unsafe entry ($(last_line "$error")), nothing started; this is the commit's content, not a disk failure"
+  exit 1
+else
+  rm -rf "$release"
+  echo "could not unpack infrastructure/ of $sha: $(last_line "$error"), trying again at the next run"
   exit 1
 fi
 
@@ -103,23 +121,37 @@ if ! HUB_IMAGE_TAG="$sha" docker compose -p "$project" --env-file "$env_file" -f
   exit 1
 fi
 
+images="$(compose "$sha" config --images)"
+for image in $images; do
+  if [[ "$image" != *@sha256:* && ! "$image" =~ /hub-[a-z0-9-]+:$sha$ ]]; then
+    rm -rf "$release"
+    echo "image $image is neither pinned by digest nor a hub image tagged $sha, nothing started"
+    exit 1
+  fi
+done
+
 compose "$sha" pull --quiet --ignore-buildable || true
-for image in $(compose "$sha" config --images | grep ":$sha\$" || true); do
+for image in $(grep ":$sha\$" <<<"$images" || true); do
   if ! docker pull -q "$image" >/dev/null 2>&1; then
     rm -rf "$release"
     echo "image $image not available yet, trying again at the next run"
     exit 0
   fi
   digest="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image" | grep -m1 "^${image%:*}@" || true)"
-  if [ -z "$digest" ] || ! cosign verify --certificate-identity "$identity" \
-    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-    --certificate-github-workflow-trigger push --certificate-github-workflow-sha "$sha" "$digest" >/dev/null 2>&1; then
+  if [ -z "$digest" ]; then
     rm -rf "$release"
-    echo "image $image has no valid signature from ci.yml on main for $sha, nothing started"
+    echo "image $image has no registry digest, nothing started"
+    exit 1
+  fi
+  if ! error="$(cosign verify --certificate-identity "$identity" \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    --certificate-github-workflow-trigger push --certificate-github-workflow-sha "$sha" "$digest" 2>&1 >/dev/null)"; then
+    rm -rf "$release"
+    echo "image $image has no valid signature from ci.yml on main for $sha, nothing started: $(last_line "$error")"
     exit 1
   fi
 done
-for image in $(compose "$sha" config --images); do
+for image in $images; do
   if ! docker image inspect "$image" >/dev/null 2>&1; then
     rm -rf "$release"
     echo "image $image not available yet, trying again at the next run"
@@ -134,13 +166,17 @@ if start "$sha"; then
   exit 0
 fi
 
-echo "$sha" >>"$state/failed"
+outcome="did not start (not a failed health check, not marked failed)"
+if failed_health "$sha"; then
+  echo "$sha" >>"$state/failed"
+  outcome="failed health checks"
+fi
 rm -rf "$release"
 if [ -z "$current" ]; then
-  echo "deploy of $sha failed health checks, nothing to roll back to"
+  echo "deploy of $sha $outcome, nothing to roll back to"
 elif start "$current"; then
-  echo "rollback: $sha failed health checks, running $current"
+  echo "rollback: $sha $outcome, running $current"
 else
-  echo "rollback: $sha failed health checks, rollback to $current failed as well"
+  echo "rollback: $sha $outcome, rollback to $current failed as well"
 fi
 exit 1

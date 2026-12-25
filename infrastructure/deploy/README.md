@@ -41,6 +41,11 @@ Needs Docker with Compose, `curl`, `python3` and `flock`; Ubuntu ships all but D
 
 3. Start: `systemctl daemon-reload && systemctl enable --now hub-deploy.timer`.
 
+The unit sets `HOME` to the state folder and `TUF_ROOT` to `sigstore/` inside it, because
+`ProtectHome=yes` makes `/root` read-only and cosign needs a writable cache. A drop-in that set
+both by hand is no longer needed: delete its file under `/etc/systemd/system/hub-deploy.service.d/`
+and run `systemctl daemon-reload`.
+
 Nothing here touches nginx, PHP, MariaDB or ports 80 and 443: `check-compose.py` refuses a start
 that would publish on 80, 443 or any address other than loopback and Tailscale
 (`100.64.0.0/10`, `fd7a:115c:a1e0::/48`).
@@ -57,9 +62,21 @@ pull is refused (`../README.md`, "Checking that a new image is public"). Until t
 - Log: `journalctl -u hub-deploy`. One line per deploy, for example `deployed <sha>` or
   `rollback: <failed sha> failed health checks, running <good sha>`.
 - State in `/var/lib/personal-web-hub` (root, `0700`): `current` holds the running commit,
-  `failed` the commits never to try again, `releases/<sha>` the running commit's Compose files.
-- `image … has no valid signature from ci.yml on main` means the tag in GHCR does not hold what
-  `images` signed for that commit. Nothing starts; the running commit stays. Look before you act.
+  `failed` the commits never to try again, `releases/<sha>` the running commit's Compose files,
+  `sigstore/` cosign's trust cache.
+- Only failed health checks (a container `unhealthy`, crashed or restarting) mark a commit
+  failed. Anything else is retried at the next run: a broken unpack, a refused signature, a
+  server setting that breaks a limit (fix `hub.env`), and a busy port or Docker going away
+  during `up`, logged as `rollback: <sha> did not start (…, not marked failed), …`.
+- `security refusal: the tarball of <sha> holds an unsafe entry (…)` is not a disk failure: the
+  commit itself holds a link or path that points out of the release folder. Nothing starts and
+  every run refuses it again until a newer green commit replaces it. Look at that commit.
+- `image … has no valid signature from ci.yml on main for <sha>, nothing started: <reason>` ends
+  with cosign's own last error line. A reason about identity, workflow SHA or "no matching
+  signatures" means the tag in GHCR does not hold what `images` signed: look before you act. A
+  network or TUF error means sigstore or GHCR was not reachable, and the next run tries again.
+- Every image must be pinned by digest or be a `hub-*` image tagged with the commit, which is
+  then signature-checked; any other image (for example `LLAMA_CPP_IMAGE` set to a bare tag in
+  `hub.env`) stops the deploy with `… is neither pinned by digest nor a hub image tagged <sha>`.
 - Try a failed commit again: delete its line from `failed`; the next run picks it up.
-- Exit codes: `0` nothing to do or deployed; `1` a failed deploy, a rollback, or a server
-  setting that breaks a limit (the commit is not marked failed then; fix `hub.env`).
+- Exit codes: `0` nothing to do or deployed; `1` anything above that did not deploy.

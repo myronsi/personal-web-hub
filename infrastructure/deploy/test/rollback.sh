@@ -13,6 +13,8 @@ missing=$(printf 'c%.0s' {1..40})
 escaping=$(printf 'd%.0s' {1..40})
 other_branch=$(printf 'e%.0s' {1..40})
 unsigned=$(printf 'f%.0s' {1..40})
+next=$(printf '1%.0s' {1..40})
+corrupt=$(printf '2%.0s' {1..40})
 identity_main="https://github.com/$repo/.github/workflows/ci.yml@refs/heads/main"
 
 if [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ]; then
@@ -23,14 +25,15 @@ fi
 work="$(mktemp -d)"
 api="$work/api"
 registry_name="hub-deploy-test-registry-$$"
+blocker_name="hub-deploy-test-port-$$"
 server_pid=""
 failures=0
 
 cleanup() {
   docker ps -aq --filter "label=com.docker.compose.project=$project" | xargs -r docker rm -f >/dev/null
   docker network rm "${project}_edge" >/dev/null 2>&1 || true
-  docker rm -f -v "$registry_name" >/dev/null 2>&1 || true
-  for sha in "$good" "$bad" "$other_branch" "$unsigned"; do docker rmi "${registry:-none}/hub-test:$sha" >/dev/null 2>&1 || true; done
+  docker rm -f -v "$registry_name" "$blocker_name" >/dev/null 2>&1 || true
+  for sha in "$good" "$bad" "$other_branch" "$unsigned" "$next"; do docker rmi "${registry:-none}/hub-test:$sha" >/dev/null 2>&1 || true; done
   [ -z "$server_pid" ] || kill "$server_pid" 2>/dev/null || true
   rm -rf "$work"
 }
@@ -48,7 +51,8 @@ printf 'FROM %s\nRUN touch /healthy\n' "$busybox" | docker build -q -t "$registr
 printf 'FROM %s\n' "$busybox" | docker build -q -t "$registry/hub-test:$bad" - >/dev/null
 printf 'FROM %s\nRUN touch /healthy /unsigned\n' "$busybox" | docker build -q -t "$registry/hub-test:$unsigned" - >/dev/null
 docker tag "$registry/hub-test:$good" "$registry/hub-test:$other_branch"
-for sha in "$good" "$bad" "$other_branch" "$unsigned"; do docker push -q "$registry/hub-test:$sha" >/dev/null; done
+docker tag "$registry/hub-test:$good" "$registry/hub-test:$next"
+for sha in "$good" "$bad" "$other_branch" "$unsigned" "$next"; do docker push -q "$registry/hub-test:$sha" >/dev/null; done
 
 digest_of() {
   docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$registry/hub-test:$1" | grep -m1 "^$registry/hub-test@" | sed 's/.*@//'
@@ -57,6 +61,7 @@ digest_of() {
 {
   echo "$(digest_of "$good") $identity_main $good"
   echo "$(digest_of "$bad") $identity_main $bad"
+  echo "$(digest_of "$next") $identity_main $next"
   echo "$(digest_of "$other_branch") https://github.com/$repo/.github/workflows/ci.yml@refs/heads/feature $other_branch"
 } >"$work/signatures"
 
@@ -73,7 +78,10 @@ while [ $# -gt 1 ]; do
 done
 [ "${flag[--certificate-oidc-issuer]:-}" = https://token.actions.githubusercontent.com ] || exit 1
 [ "${flag[--certificate-github-workflow-trigger]:-}" = push ] || exit 1
-grep -qxF "${1#*@} ${flag[--certificate-identity]:-} ${flag[--certificate-github-workflow-sha]:-}" "$HUB_TEST_SIGNATURES"
+grep -qxF "${1#*@} ${flag[--certificate-identity]:-} ${flag[--certificate-github-workflow-sha]:-}" "$HUB_TEST_SIGNATURES" || {
+  printf 'Verification for %s --\nerror during command execution: no matching signatures for %s\n' "$1" "${1#*@}" >&2
+  exit 1
+}
 COSIGN
 chmod +x "$work/bin/cosign"
 
@@ -82,6 +90,9 @@ release() {
   mkdir -p "$src/infrastructure/deploy" "$api/repos/$repo/tarball"
   cp "$here/fixture/compose.yaml" "$src/infrastructure/compose.yaml"
   cp "$here/../check-compose.py" "$src/infrastructure/deploy/check-compose.py"
+  mkdir -p "$src/services/app"
+  echo outside >"$src/README.md"
+  echo outside >"$src/services/app/main.ts"
   [ "${2:-}" != escaping ] || ln -s /etc "$src/infrastructure/outside"
   tar -czf "$api/repos/$repo/tarball/$sha" -C "$work/src" "example-hub-$sha"
 }
@@ -92,9 +103,15 @@ green() {
     "$1" "${2:-main}" "${3:-push}" "${4:-$repo}" >"$api/repos/$repo/actions/workflows/ci.yml/runs"
 }
 
-for sha in "$good" "$bad" "$missing" "$other_branch" "$unsigned"; do release "$sha"; done
+for sha in "$good" "$bad" "$missing" "$other_branch" "$unsigned" "$next"; do release "$sha"; done
 release "$escaping" escaping
-printf 'HUB_TEST_REGISTRY=%s\n' "$registry" >"$work/hub.env"
+echo "not a tarball" >"$api/repos/$repo/tarball/$corrupt"
+
+settings() {
+  printf 'HUB_TEST_REGISTRY=%s\n' "$registry" >"$work/hub.env"
+  [ $# -eq 0 ] || printf '%s\n' "$@" >>"$work/hub.env"
+}
+settings
 mkdir -p "$work/state"
 
 port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
@@ -125,6 +142,7 @@ run_deploy || fail "good commit: deploy exited $?"
 docker network inspect "${project}_edge" >/dev/null 2>&1 || fail "good commit: network ${project}_edge missing"
 [ "$(cat "$work/state/current")" = "$good" ] || fail "good commit: not recorded as current"
 grep -q "deployed $good" "$work/out" || fail "good commit: no deployed line"
+[ "$(ls "$work/state/releases/$good")" = infrastructure ] || fail "good commit: unpacked more than infrastructure/: $(ls "$work/state/releases/$good")"
 
 green "$bad"
 if run_deploy; then fail "bad commit: deploy exited 0"; fi
@@ -145,8 +163,9 @@ for sha in "$other_branch" "$unsigned"; do
   green "$sha"
   before="$(started_at)"
   if run_deploy; then fail "no valid signature for $sha: deploy exited 0"; fi
-  grep -qx "image $registry/hub-test:$sha has no valid signature from ci.yml on main for $sha, nothing started" "$work/out" ||
-    fail "no valid signature for $sha: no refusal line"
+  grep -qxF "image $registry/hub-test:$sha has no valid signature from ci.yml on main for $sha, nothing started: error during command execution: no matching signatures for $(digest_of "$sha")" "$work/out" ||
+    fail "no valid signature for $sha: no refusal line with cosign's reason"
+  ! grep -qx "$sha" "$work/state/failed" || fail "no valid signature for $sha: marked failed"
   [ "$(started_at)" = "$before" ] || fail "no valid signature for $sha: the container was restarted"
 done
 
@@ -163,9 +182,44 @@ done
 green "$escaping"
 before="$(started_at)"
 if run_deploy; then fail "link out of the tarball: deploy exited 0"; fi
-grep -qx "$escaping" "$work/state/failed" || fail "link out of the tarball: not recorded as failed"
+grep -q "^security refusal: the tarball of $escaping holds an unsafe entry (.*outside.*), nothing started; this is the commit's content, not a disk failure$" "$work/out" ||
+  fail "link out of the tarball: no security refusal line"
+! grep -qx "$escaping" "$work/state/failed" || fail "link out of the tarball: marked failed"
 [ "$(started_at)" = "$before" ] || fail "link out of the tarball: the container was restarted"
 [ ! -e "$work/state/releases/$escaping/infrastructure/outside" ] || fail "link out of the tarball: the link was extracted"
+
+green "$corrupt"
+if run_deploy; then fail "corrupt tarball: deploy exited 0"; fi
+grep -q "^could not unpack infrastructure/ of $corrupt: .*, trying again at the next run$" "$work/out" || fail "corrupt tarball: no unpack line"
+! grep -qx "$corrupt" "$work/state/failed" || fail "corrupt tarball: marked failed"
+[ "$(started_at)" = "$before" ] || fail "corrupt tarball: the container was restarted"
+
+green "$next"
+settings APP_MEMORY=7g
+before="$(started_at)"
+if run_deploy; then fail "settings over the limit: deploy exited 0"; fi
+grep -qx "the server settings break a limit for $next, nothing started" "$work/out" || fail "settings over the limit: no refusal line"
+! grep -qx "$next" "$work/state/failed" || fail "settings over the limit: marked failed"
+[ "$(started_at)" = "$before" ] || fail "settings over the limit: the container was restarted"
+
+settings SIDE_IMAGE=busybox:1.37.0
+if run_deploy; then fail "image by tag only: deploy exited 0"; fi
+grep -qx "image busybox:1.37.0 is neither pinned by digest nor a hub image tagged $next, nothing started" "$work/out" || fail "image by tag only: no refusal line"
+! grep -qx "$next" "$work/state/failed" || fail "image by tag only: marked failed"
+[ "$(started_at)" = "$before" ] || fail "image by tag only: the container was restarted"
+
+busy="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+docker run -d -q --name "$blocker_name" -p "127.0.0.1:$busy:80" "$busybox" sleep 600 >/dev/null
+settings "APP_PORT=$busy"
+if run_deploy; then fail "busy port: deploy exited 0"; fi
+grep -q "^rollback: $next did not start (not a failed health check, not marked failed), " "$work/out" || fail "busy port: no rollback line"
+! grep -qx "$next" "$work/state/failed" || fail "busy port: marked failed"
+docker rm -f "$blocker_name" >/dev/null
+
+settings
+run_deploy || fail "next run with the port free: exited $?"
+[ "$(running)" = "$registry/hub-test:$next healthy $project" ] || fail "next run with the port free: running '$(running)'"
+[ "$(cat "$work/state/current")" = "$next" ] || fail "next run with the port free: not recorded as current"
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures check(s) failed"
