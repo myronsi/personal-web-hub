@@ -15,6 +15,14 @@ other_branch=$(printf 'e%.0s' {1..40})
 unsigned=$(printf 'f%.0s' {1..40})
 next=$(printf '1%.0s' {1..40})
 corrupt=$(printf '2%.0s' {1..40})
+crash_restarting=$(printf '3%.0s' {1..40})
+crash_exited=$(printf '4%.0s' {1..40})
+quits=$(printf '5%.0s' {1..40})
+broken_step=$(printf '6%.0s' {1..40})
+slow=$(printf '7%.0s' {1..40})
+crash_late=$(printf '8%.0s' {1..40})
+stuck_step=$(printf '9%.0s' {1..40})
+broken=("$crash_restarting" "$crash_exited" "$quits" "$broken_step" "$crash_late" "$stuck_step")
 identity_main="https://github.com/$repo/.github/workflows/ci.yml@refs/heads/main"
 
 if [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ]; then
@@ -33,7 +41,7 @@ cleanup() {
   docker ps -aq --filter "label=com.docker.compose.project=$project" | xargs -r docker rm -f >/dev/null
   docker network rm "${project}_edge" >/dev/null 2>&1 || true
   docker rm -f -v "$registry_name" "$blocker_name" >/dev/null 2>&1 || true
-  for sha in "$good" "$bad" "$other_branch" "$unsigned" "$next"; do docker rmi "${registry:-none}/hub-test:$sha" >/dev/null 2>&1 || true; done
+  for sha in "$good" "$bad" "$other_branch" "$unsigned" "$next" "${broken[@]}" "$slow"; do docker rmi "${registry:-none}/hub-test:$sha" >/dev/null 2>&1 || true; done
   [ -z "$server_pid" ] || kill "$server_pid" 2>/dev/null || true
   rm -rf "$work"
 }
@@ -51,8 +59,8 @@ printf 'FROM %s\nRUN touch /healthy\n' "$busybox" | docker build -q -t "$registr
 printf 'FROM %s\n' "$busybox" | docker build -q -t "$registry/hub-test:$bad" - >/dev/null
 printf 'FROM %s\nRUN touch /healthy /unsigned\n' "$busybox" | docker build -q -t "$registry/hub-test:$unsigned" - >/dev/null
 docker tag "$registry/hub-test:$good" "$registry/hub-test:$other_branch"
-docker tag "$registry/hub-test:$good" "$registry/hub-test:$next"
-for sha in "$good" "$bad" "$other_branch" "$unsigned" "$next"; do docker push -q "$registry/hub-test:$sha" >/dev/null; done
+for sha in "$next" "${broken[@]}" "$slow"; do docker tag "$registry/hub-test:$good" "$registry/hub-test:$sha"; done
+for sha in "$good" "$bad" "$other_branch" "$unsigned" "$next" "${broken[@]}" "$slow"; do docker push -q "$registry/hub-test:$sha" >/dev/null; done
 
 digest_of() {
   docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$registry/hub-test:$1" | grep -m1 "^$registry/hub-test@" | sed 's/.*@//'
@@ -61,7 +69,7 @@ digest_of() {
 {
   echo "$(digest_of "$good") $identity_main $good"
   echo "$(digest_of "$bad") $identity_main $bad"
-  echo "$(digest_of "$next") $identity_main $next"
+  for sha in "$next" "${broken[@]}" "$slow"; do echo "$(digest_of "$sha") $identity_main $sha"; done
   echo "$(digest_of "$other_branch") https://github.com/$repo/.github/workflows/ci.yml@refs/heads/feature $other_branch"
 } >"$work/signatures"
 
@@ -85,6 +93,16 @@ grep -qxF "${1#*@} ${flag[--certificate-identity]:-} ${flag[--certificate-github
 COSIGN
 chmod +x "$work/bin/cosign"
 
+mkdir -p "$work/compose-says-yes"
+cat >"$work/compose-says-yes/docker" <<DOCKER
+#!/usr/bin/env bash
+status=0
+"$(command -v docker)" "\$@" || status=\$?
+for arg in "\$@"; do [ "\$arg" != up ] || exit 0; done
+exit \$status
+DOCKER
+chmod +x "$work/compose-says-yes/docker"
+
 release() {
   local sha="$1" src="$work/src/example-hub-$1"
   mkdir -p "$src/infrastructure/deploy" "$api/repos/$repo/tarball"
@@ -94,6 +112,15 @@ release() {
   echo outside >"$src/README.md"
   echo outside >"$src/services/app/main.ts"
   [ "${2:-}" != escaping ] || ln -s /etc "$src/infrastructure/outside"
+  case "${2:-}" in
+    crash) sed -i "s/'sleep 3600'/'exit 1'/" "$src/infrastructure/compose.yaml" ;;
+    crash-loop) sed -i -e "s/'sleep 3600'/'exit 1'/" -e '/healthcheck:/d' -e "/test: \['CMD', 'test'/d" -e '/interval: 1s/d' -e '/retries: 3/d' "$src/infrastructure/compose.yaml" ;;
+    crash-late) sed -i -e "s/'sleep 3600'/'sleep 2; exit 1'/" -e '/healthcheck:/d' -e "/test: \['CMD', 'test'/d" -e '/interval: 1s/d' -e '/retries: 3/d' "$src/infrastructure/compose.yaml" ;;
+    quits) sed -i -e "s/'sleep 3600'/'exit 0'/" -e '/healthcheck:/d' -e "/test: \['CMD', 'test'/d" -e '/interval: 1s/d' -e '/retries: 3/d' "$src/infrastructure/compose.yaml" ;;
+    broken-step) sed -i "s/command: \['sh', '-c', 'exit 0'\]/command: ['sh', '-c', 'exit 1']/" "$src/infrastructure/compose.yaml" ;;
+    stuck-step) sed -i "s/'exit 0'/'sleep 600'/" "$src/infrastructure/compose.yaml" ;;
+    slow) sed -i 's/interval: 1s/interval: 1h/' "$src/infrastructure/compose.yaml" ;;
+  esac
   tar -czf "$api/repos/$repo/tarball/$sha" -C "$work/src" "example-hub-$sha"
 }
 
@@ -105,6 +132,13 @@ green() {
 
 for sha in "$good" "$bad" "$missing" "$other_branch" "$unsigned" "$next"; do release "$sha"; done
 release "$escaping" escaping
+release "$crash_restarting" crash-loop
+release "$crash_late" crash-late
+release "$stuck_step" stuck-step
+release "$crash_exited" crash
+release "$quits" quits
+release "$broken_step" broken-step
+release "$slow" slow
 echo "not a tarball" >"$api/repos/$repo/tarball/$corrupt"
 
 settings() {
@@ -123,8 +157,8 @@ for _ in $(seq 50); do
 done
 
 run_deploy() {
-  PATH="$work/bin:$PATH" HUB_TEST_SIGNATURES="$work/signatures" STATE_DIRECTORY="$work/state" HUB_REPOSITORY="$repo" HUB_PROFILES="core services" \
-    HUB_HEALTH_TIMEOUT=60 HUB_ENV_FILE="$work/hub.env" HUB_GITHUB_API="http://127.0.0.1:$port" \
+  PATH="${EXTRA_PATH:-}$work/bin:$PATH" HUB_TEST_SIGNATURES="$work/signatures" STATE_DIRECTORY="$work/state" HUB_REPOSITORY="$repo" HUB_PROFILES="core services" \
+    HUB_HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-60}" HUB_ENV_FILE="$work/hub.env" HUB_GITHUB_API="http://127.0.0.1:$port" \
     bash "$deploy" >"$work/out" 2>&1
 }
 
@@ -142,6 +176,7 @@ run_deploy || fail "good commit: deploy exited $?"
 docker network inspect "${project}_edge" >/dev/null 2>&1 || fail "good commit: network ${project}_edge missing"
 [ "$(cat "$work/state/current")" = "$good" ] || fail "good commit: not recorded as current"
 grep -q "deployed $good" "$work/out" || fail "good commit: no deployed line"
+[ "$(docker inspect "${project}-step-1" --format '{{.State.Status}} {{.State.ExitCode}}')" = "exited 0" ] || fail "good commit: the one-shot step did not finish with 0"
 [ "$(ls "$work/state/releases/$good")" = infrastructure ] || fail "good commit: unpacked more than infrastructure/: $(ls "$work/state/releases/$good")"
 
 green "$bad"
@@ -208,6 +243,12 @@ grep -qx "image busybox:1.37.0 is neither pinned by digest nor a hub image tagge
 ! grep -qx "$next" "$work/state/failed" || fail "image by tag only: marked failed"
 [ "$(started_at)" = "$before" ] || fail "image by tag only: the container was restarted"
 
+HUB_IMAGE_TAG="$good" docker compose -p "$project" --env-file "$work/hub.env" \
+  -f "$work/state/releases/$(cat "$work/state/current")/infrastructure/compose.yaml" --profile optional up -d --no-deps optional >/dev/null 2>&1
+docker kill "${project}-optional-1" >/dev/null
+[ "$(docker inspect "${project}-optional-1" --format '{{.State.Status}} {{.State.ExitCode}}')" = "exited 137" ] ||
+  fail "disabled profile: no stopped container to start with"
+
 busy="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 docker run -d -q --name "$blocker_name" -p "127.0.0.1:$busy:80" "$busybox" sleep 600 >/dev/null
 settings "APP_PORT=$busy"
@@ -220,6 +261,38 @@ settings
 run_deploy || fail "next run with the port free: exited $?"
 [ "$(running)" = "$registry/hub-test:$next healthy $project" ] || fail "next run with the port free: running '$(running)'"
 [ "$(cat "$work/state/current")" = "$next" ] || fail "next run with the port free: not recorded as current"
+[ "$(docker inspect "${project}-optional-1" --format '{{.State.Status}} {{.State.ExitCode}}')" = "exited 137" ] ||
+  fail "disabled profile: the stopped container was removed, so the deploy did not face it"
+
+failed_commit() {
+  local sha="$1" name="$2"
+  green "$sha"
+  if run_deploy; then fail "$name: deploy exited 0"; fi
+  grep -qx "rollback: $sha failed health checks, running $next" "$work/out" || fail "$name: no rollback line"
+  grep -qx "$sha" "$work/state/failed" || fail "$name: not recorded as failed"
+  [ "$(cat "$work/state/current")" = "$next" ] || fail "$name: current changed"
+  [ "$(running)" = "$registry/hub-test:$next healthy $project" ] || fail "$name: running '$(running)'"
+}
+
+settings APP_RESTART=unless-stopped
+failed_commit "$crash_restarting" "crashing app without healthcheck that restarts"
+failed_commit "$crash_late" "app without healthcheck that crashes after 2 s and restarts"
+settings APP_RESTART=on-failure:1
+failed_commit "$crash_exited" "crashing app that exits 1"
+settings APP_RESTART=on-failure:3
+failed_commit "$quits" "long-running app without healthcheck that exits 0"
+settings
+failed_commit "$broken_step" "one-shot step that exits 1"
+EXTRA_PATH="$work/compose-says-yes:" HEALTH_TIMEOUT=5 failed_commit "$stuck_step" "one-shot step still running when up says yes"
+
+green "$slow"
+if EXTRA_PATH="$work/compose-says-yes:" HEALTH_TIMEOUT=3 run_deploy; then fail "still starting after up said yes: deploy exited 0"; fi
+grep -qx "rollback: $slow did not start (not a failed health check, not marked failed), running $next" "$work/out" ||
+  fail "still starting after up said yes: no rollback line"
+! grep -qx "$slow" "$work/state/failed" || fail "still starting after up said yes: marked failed"
+[ "$(cat "$work/state/current")" = "$next" ] || fail "still starting after up said yes: current changed"
+docker image inspect "$registry/hub-test:$next" >/dev/null 2>&1 || fail "still starting after up said yes: the running image was removed"
+[ "$(running)" = "$registry/hub-test:$next healthy $project" ] || fail "still starting after up said yes: running '$(running)'"
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures check(s) failed"

@@ -4,7 +4,8 @@ set -euo pipefail
 : "${HUB_REPOSITORY:?}" "${HUB_PROFILES:?}" "${STATE_DIRECTORY:?}"
 env_file="${HUB_ENV_FILE:-/etc/personal-web-hub/hub.env}"
 api="${HUB_GITHUB_API:-https://api.github.com}"
-health_timeout="${HUB_HEALTH_TIMEOUT:-180}"
+health_timeout="${HUB_HEALTH_TIMEOUT:-240}"
+settle_seconds="${HUB_SETTLE_SECONDS:-5}"
 project=personal-web-hub
 identity="https://github.com/$HUB_REPOSITORY/.github/workflows/ci.yml@refs/heads/main"
 state="$STATE_DIRECTORY"
@@ -69,9 +70,29 @@ last_line() {
   printf '%s' "${1##*$'\n'}"
 }
 
-failed_health() {
-  compose "$1" ps -a --format '{{.State}} {{.ExitCode}} {{.Health}}' 2>/dev/null |
-    grep -Eq '^(restarting|dead) |^exited [1-9]|unhealthy$'
+container_states() {
+  local ids containers services
+  mapfile -t services < <(compose "$1" config --services 2>/dev/null)
+  [ "${#services[@]}" -gt 0 ] || return 1
+  ids="$(compose "$1" ps -a -q "${services[@]}" 2>/dev/null)" && [ -n "$ids" ] || return 1
+  mapfile -t containers <<<"$ids"
+  docker inspect --format '{{.Name}} {{.RestartCount}} {{.State.Status}} {{.State.ExitCode}} {{or .HostConfig.RestartPolicy.Name "no"}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "${containers[@]}" 2>/dev/null
+}
+
+verdict() {
+  local first second
+  first="$(container_states "$1")" || { echo unknown; return; }
+  sleep "$settle_seconds"
+  second="$(container_states "$1")" || { echo unknown; return; }
+  printf '%s\n' "$first" "---" "$second" | awk '
+    $0 == "---" { later = 1; next }
+    { one_shot = $5 == "no"; one_shot_done = one_shot && $3 == "exited" && $4 == 0 }
+    $3 == "restarting" || $3 == "dead" || $6 == "unhealthy" || ($3 == "exited" && !one_shot_done) { failed = 1 }
+    one_shot && $3 == "running" { failed = 1 }
+    !later { restarts[$1] = $2; next }
+    $2 > restarts[$1] { failed = 1 }
+    !(($3 == "running" && ($6 == "healthy" || $6 == "none")) || one_shot_done) { unready = 1 }
+    END { print failed ? "failed" : unready ? "unready" : "ok" }'
 }
 
 remove_old() {
@@ -159,7 +180,10 @@ for image in $images; do
   fi
 done
 
-if start "$sha"; then
+started=0
+start "$sha" || started=$?
+health="$(verdict "$sha")"
+if [ "$started" -eq 0 ] && [ "$health" = ok ]; then
   echo "$sha" >"$state/current"
   echo "deployed $sha"
   remove_old "$sha"
@@ -167,7 +191,7 @@ if start "$sha"; then
 fi
 
 outcome="did not start (not a failed health check, not marked failed)"
-if failed_health "$sha"; then
+if [ "$health" = failed ]; then
   echo "$sha" >>"$state/failed"
   outcome="failed health checks"
 fi

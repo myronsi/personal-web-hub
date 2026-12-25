@@ -20,6 +20,8 @@ if config.get("name") != PROJECT:
 
 total = 0
 for name, service in sorted(config["services"].items()):
+    if service.get("restart") is None:
+        problems.append(f"{name} has no restart policy: a long-running service needs one, a one-shot step sets no")
     limit = service.get("mem_limit")
     if limit is None:
         problems.append(f"{name} has no memory limit")

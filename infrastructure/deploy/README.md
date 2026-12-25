@@ -33,7 +33,10 @@ Needs Docker with Compose, `curl`, `python3` and `flock`; Ubuntu ships all but D
    - `HUB_REPOSITORY` — `owner/name` of this repository.
    - `HUB_PROFILES` — Compose profiles to start, separated by spaces, for example
      `core services`; add `llm` only once a model file is in `LLM_MODELS_DIR`.
-   - `HUB_HEALTH_TIMEOUT` — seconds to wait for health checks, default `180`.
+   - `HUB_HEALTH_TIMEOUT` — seconds to wait for health checks, default `240`; the `llm`
+     healthcheck reaches `unhealthy` after about 210 s.
+   - `HUB_SETTLE_SECONDS` — seconds between the two looks at the containers after `up`,
+     default `5`.
    - `HUB_BIND_ADDRESS` — `127.0.0.1` or the server's Tailscale address; `check-compose.py`
      refuses every other address.
    - every other key of `.env.example`, see `../README.md`. Generate each password with
@@ -64,10 +67,33 @@ pull is refused (`../README.md`, "Checking that a new image is public"). Until t
 - State in `/var/lib/personal-web-hub` (root, `0700`): `current` holds the running commit,
   `failed` the commits never to try again, `releases/<sha>` the running commit's Compose files,
   `sigstore/` cosign's trust cache.
-- Only failed health checks (a container `unhealthy`, crashed or restarting) mark a commit
-  failed. Anything else is retried at the next run: a broken unpack, a refused signature, a
-  server setting that breaks a limit (fix `hub.env`), and a busy port or Docker going away
-  during `up`, logged as `rollback: <sha> did not start (…, not marked failed), …`.
+- A commit counts as deployed only when `up --wait` succeeds and every container is then
+  `running` and `healthy` (or has no healthcheck), or is a one-shot step (`restart: "no"`) that
+  exited 0. Compose sometimes answers success while a service is still `starting`; such a commit
+  is rolled back and the running commit's images stay.
+- Only failed health checks mark a commit failed: a container `unhealthy`, `restarting` or
+  `dead`, or `exited`, with any code for a long-running service and with a non-zero code for a
+  one-shot step, or a one-shot step still `running`. The containers are looked at twice, `HUB_SETTLE_SECONDS` apart, and a container
+  that restarted in between counts as `restarting`: a crash-looping service without a healthcheck
+  is `running` for a moment between its crashes, and Compose answers success for it. Anything else is retried at the next run: a broken unpack, a refused signature,
+  a server setting that breaks a limit (fix `hub.env`), a busy port or Docker going away during
+  `up`, and a service still `starting` after the timeout, logged as
+  `rollback: <sha> did not start (…, not marked failed), …`.
+- A one-shot step such as a migration must be a dependency with
+  `condition: service_completed_successfully`. Without it `up --wait` fails on the step's exit 0
+  and every deploy rolls back.
+- A one-shot step is ready only as `exited 0`. Compose sometimes stops waiting for a long step at
+  `--wait-timeout` and answers success while it still runs; such a commit fails. So every
+  long-running service sets a restart policy (`x-hardening` gives `unless-stopped`): Docker's
+  default `no` is what marks a one-shot step. `check-compose.py` refuses a service without an
+  explicit `restart:`; that a service waits for every `"no"` step is checked in CI by
+  `test/check-compose.sh`.
+- A one-shot step has no restart policy. A step with any other policy, `on-failure` included,
+  counts as a long-running service, so its exit fails the deploy even with 0, also after a
+  failed first try: that is intended, a migration runs once.
+- Only services of the active profiles (`HUB_PROFILES`) are judged. A stopped container of a
+  profile that is switched off, such as `llm` after `docker stop`, stays in the project and is
+  not looked at.
 - `security refusal: the tarball of <sha> holds an unsafe entry (…)` is not a disk failure: the
   commit itself holds a link or path that points out of the release folder. Nothing starts and
   every run refuses it again until a newer green commit replaces it. Look at that commit.

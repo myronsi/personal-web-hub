@@ -73,6 +73,22 @@ extra_files="-f $work/host.yaml" expect_fail "host network" "traefik uses the ho
 printf 'services:\n  records:\n    mem_limit: 269064602\n' >"$work/fractions.yaml"
 extra_files="-f $work/fractions.yaml" expect_fail "fractions of MiB add up to 6 GiB" "memory limits reach 6144.2 MiB" LLM_MEMORY_LIMIT=4831418778
 
+printf 'services:\n  records:\n    restart: !reset null\n' >"$work/no-restart.yaml"
+extra_files="-f $work/no-restart.yaml" expect_fail "service without restart policy" "records has no restart policy"
+
+cat >"$work/step.yaml" <<'STEP'
+services:
+  records-migrate:
+    image: busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+    restart: 'no'
+    mem_limit: 16m
+  records:
+    depends_on:
+      records-migrate:
+        condition: service_completed_successfully
+STEP
+extra_files="-f $work/step.yaml" expect_pass "a one-shot step with restart no"
+
 if [ "$failures" -gt 0 ]; then
   echo "$failures check(s) failed"
   exit 1
