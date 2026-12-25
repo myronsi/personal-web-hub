@@ -2,7 +2,7 @@
 set -euo pipefail
 
 HUB_SERVICES="${HUB_SERVICES:-auth ai records notifications}"
-HUB_OWNER_SERVICES="${HUB_OWNER_SERVICES-records}"
+HUB_OWNER_SERVICES="${HUB_OWNER_SERVICES-auth records}"
 
 require() {
   if [ -z "${!1:-}" ]; then

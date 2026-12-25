@@ -10,6 +10,21 @@ export interface ComposeService {
   read_only?: boolean;
   tmpfs?: string[];
   mem_limit?: string;
+  image?: string;
+  build?: unknown;
+  command?: string[];
+  restart?: string;
+  depends_on?: Record<string, { condition: string }>;
+  environment?: Record<string, string>;
+  networks?: string[];
+  labels?: Record<string, string>;
+}
+
+export function loadComposeServiceNames(): string[] {
+  const document = parse(readFileSync(COMPOSE_FILE, 'utf8'), { merge: true }) as {
+    services?: Record<string, ComposeService>;
+  };
+  return Object.keys(document.services ?? {});
 }
 
 export function loadComposeService(name: string): ComposeService | undefined {

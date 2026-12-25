@@ -13,7 +13,6 @@ import {
   DATABASE,
   EVENT_BUS,
   LOGGER,
-  migrate,
   TokenIssuer,
   type Database,
   type Principal,
@@ -38,6 +37,7 @@ const PASSWORDS = {
   POSTGRES_PASSWORD: 'admin-test-only',
   HUB_BUS_DB_PASSWORD: 'bus-test-only',
   AUTH_DB_PASSWORD: 'auth-test-only',
+  AUTH_OWNER_DB_PASSWORD: 'auth-owner-test-only',
 };
 const TOTP_KEY = new Uint8Array(32).fill(3);
 const device = { name: 'Test laptop', platform: 'linux' } as const;
@@ -68,6 +68,22 @@ function fromBase32(text: string): Buffer {
     }
   }
   return Buffer.from(bytes);
+}
+
+async function runMigrationStep(env: Record<string, string>) {
+  const saved = Object.keys(env).map((key) => [key, process.env[key]] as const);
+  Object.assign(process.env, env);
+  try {
+    await import('../src/migrate.js');
+  } finally {
+    for (const [key, value] of saved) {
+      if (value === undefined) {
+        Reflect.deleteProperty(process.env, key);
+      } else {
+        process.env[key] = value;
+      }
+    }
+  }
 }
 
 const codeFor = (secret: string, stepOffset = 0) =>
@@ -160,10 +176,12 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
     ({ config, pairs } = await createTestConfig('auth'));
     const url = new URL(`postgres://${container.getHost()}/hub`);
     url.port = String(container.getMappedPort(5432));
+    url.username = 'own_auth';
+    url.password = PASSWORDS.AUTH_OWNER_DB_PASSWORD;
+    await runMigrationStep({ SERVICE_NAME: 'auth', DATABASE_URL: url.href, LOG_LEVEL: 'silent' });
     url.username = 'svc_auth';
     url.password = PASSWORDS.AUTH_DB_PASSWORD;
     config = { ...config, database: { url: url.href, schema: 'auth' } };
-    await migrate(config, path('../migrations'));
     const destination = new Writable({
       write(chunk: Buffer, _encoding, callback) {
         logLines.push(chunk.toString());
@@ -540,6 +558,25 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
     expect(hashes[0]?.token_hash).toEqual(
       createHash('sha256').update(session.deviceToken).digest(),
     );
+  });
+
+  it('leaves the schema to own_auth and gives svc_auth only rows', async () => {
+    const { rows } = await db().query<{ tablename: string; tableowner: string }>(
+      "SELECT tablename, tableowner FROM pg_tables WHERE schemaname = 'auth' ORDER BY tablename",
+    );
+    expect(rows.map((row) => row.tablename)).toEqual(
+      expect.arrayContaining(['audit_log', 'devices', 'outbox', 'replaced_device_tokens']),
+    );
+    expect(new Set(rows.map((row) => row.tableowner))).toEqual(new Set(['own_auth']));
+    for (const statement of [
+      'ALTER TABLE devices ADD COLUMN extra text',
+      'DROP TABLE audit_log',
+      'TRUNCATE audit_log',
+      'CREATE TABLE extra (id integer)',
+      'SELECT * FROM schema_migrations',
+    ]) {
+      await expect(db().query(statement), statement).rejects.toMatchObject({ code: '42501' });
+    }
   });
 
   it('writes no secret, code or token into the log', () => {
