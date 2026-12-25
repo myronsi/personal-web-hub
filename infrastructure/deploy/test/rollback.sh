@@ -14,6 +14,7 @@ escaping=$(printf 'd%.0s' {1..40})
 other_branch=$(printf 'e%.0s' {1..40})
 unsigned=$(printf 'f%.0s' {1..40})
 next=$(printf '1%.0s' {1..40})
+corrupt=$(printf '2%.0s' {1..40})
 identity_main="https://github.com/$repo/.github/workflows/ci.yml@refs/heads/main"
 
 if [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ]; then
@@ -104,6 +105,7 @@ green() {
 
 for sha in "$good" "$bad" "$missing" "$other_branch" "$unsigned" "$next"; do release "$sha"; done
 release "$escaping" escaping
+echo "not a tarball" >"$api/repos/$repo/tarball/$corrupt"
 
 settings() {
   printf 'HUB_TEST_REGISTRY=%s\n' "$registry" >"$work/hub.env"
@@ -185,6 +187,12 @@ grep -q "^security refusal: the tarball of $escaping holds an unsafe entry (.*ou
 ! grep -qx "$escaping" "$work/state/failed" || fail "link out of the tarball: marked failed"
 [ "$(started_at)" = "$before" ] || fail "link out of the tarball: the container was restarted"
 [ ! -e "$work/state/releases/$escaping/infrastructure/outside" ] || fail "link out of the tarball: the link was extracted"
+
+green "$corrupt"
+if run_deploy; then fail "corrupt tarball: deploy exited 0"; fi
+grep -q "^could not unpack infrastructure/ of $corrupt: .*, trying again at the next run$" "$work/out" || fail "corrupt tarball: no unpack line"
+! grep -qx "$corrupt" "$work/state/failed" || fail "corrupt tarball: marked failed"
+[ "$(started_at)" = "$before" ] || fail "corrupt tarball: the container was restarted"
 
 green "$next"
 settings APP_MEMORY=7g
