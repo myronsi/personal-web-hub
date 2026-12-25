@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import {
@@ -107,7 +107,7 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
   async function signed(service: string, claims: JWTPayload, typ: string, ttl = '600s') {
     return new SignJWT(claims)
       .setProtectedHeader({ alg: 'EdDSA', kid: service, typ })
-      .setIssuedAt()
+      .setIssuedAt(claims.iat)
       .setExpirationTime(ttl)
       .setJti(randomUUID())
       .sign(await importJWK(pairs[service]!.privateJwk, 'EdDSA'));
@@ -182,6 +182,7 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
   });
 
   const secrets: string[] = [];
+  const codes: string[] = [];
   let session: SessionResponse;
   let ownerSecret: string;
   let ownerCode: string;
@@ -211,7 +212,8 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
     expect(response.headers['set-cookie']).toEqual([
       `hub_refresh=${session.deviceToken}; HttpOnly; Secure; SameSite=Strict; Path=/v1/auth/refresh; Max-Age=7776000`,
     ]);
-    secrets.push(enrolment.secret, good.code, session.deviceToken, session.accessToken);
+    secrets.push(enrolment.secret, session.deviceToken, session.accessToken);
+    codes.push(good.code);
     expect((await confirm(good)).status).toBe(409);
   });
 
@@ -229,15 +231,32 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
       .post('/v1/auth/totp/confirm')
       .send({ enrolmentId: enrolment.enrolmentId, code: codeFor(enrolment.secret), device });
     expect(response.status).toBe(404);
-    const fresh = await enrol();
-    ownerSecret = fresh.secret;
-    ownerCode = codeFor(fresh.secret);
-    const confirmed = await http()
-      .post('/v1/auth/totp/confirm')
-      .send({ enrolmentId: fresh.enrolmentId, code: ownerCode, device });
-    expect(confirmed.status).toBe(200);
-    session = SessionResponseSchema.parse(confirmed.body);
-    secrets.push(enrolment.secret, fresh.secret, session.deviceToken, session.accessToken);
+    secrets.push(enrolment.secret);
+  });
+
+  it('lets one of parallel enrolments and confirmations win, and refuses the rest', async () => {
+    const parallel = await Promise.all(Array.from({ length: 4 }, () => enrol()));
+    const pending = await db().query<{ n: number }>(
+      'SELECT count(*)::int AS n FROM totp_enrolments',
+    );
+    expect(pending.rows[0]?.n).toBe(1);
+    const attempts = parallel.map((candidate) => ({ candidate, code: codeFor(candidate.secret) }));
+    const answers = await Promise.all(
+      attempts.map(({ candidate, code }) =>
+        http()
+          .post('/v1/auth/totp/confirm')
+          .send({ enrolmentId: candidate.enrolmentId, code, device }),
+      ),
+    );
+    const statuses = answers.map(({ status }) => status);
+    expect(statuses.filter((status) => status === 200)).toHaveLength(1);
+    expect(statuses.filter((status) => ![200, 404, 409].includes(status))).toEqual([]);
+    const winner = statuses.indexOf(200);
+    session = SessionResponseSchema.parse(answers[winner]?.body);
+    ownerSecret = attempts[winner]?.candidate.secret ?? '';
+    ownerCode = attempts[winner]?.code ?? '';
+    secrets.push(...parallel.map(({ secret }) => secret), session.deviceToken, session.accessToken);
+    codes.push(...attempts.map(({ code }) => code));
   });
 
   it('issues a 10 minute access token for the device, without act', () => {
@@ -285,6 +304,9 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
         Authorization: `Bearer ${await signed('ai', { ...access, iss: 'auth' }, 'at+jwt')}`,
       },
       expired: { Authorization: `Bearer ${await signed('auth', access, 'at+jwt', '-60s')}` },
+      'issued 11 minutes ago, not yet expired': {
+        Authorization: `Bearer ${await signed('auth', { ...access, iat: Math.floor(Date.now() / 1000) - 660 }, 'at+jwt')}`,
+      },
       'identity assertion as access token': { Authorization: `Bearer ${identity}` },
       'audience of identity assertions': {
         Authorization: `Bearer ${await signed('auth', { ...access, aud: 'hub' }, 'at+jwt')}`,
@@ -320,6 +342,7 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
     const response = await login(code);
     expect(response.status).toBe(200);
     expect((await login(code)).status).toBe(401);
+    codes.push(code);
     second = SessionResponseSchema.parse(response.body);
     expect(second.userId).toBe(session.userId);
     expect(second.deviceId).not.toBe(session.deviceId);
@@ -393,6 +416,14 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
     const raw = fromBase32(ownerSecret);
     expect(stored).not.toContain(raw.toString('base64url'));
     expect(stored).not.toContain(raw.toString('hex'));
+    const { rows: hashes } = await db().query<{ token_hash: Buffer }>(
+      'SELECT token_hash FROM devices WHERE id = $1',
+      [session.deviceId],
+    );
+    expect(hashes[0]?.token_hash).toHaveLength(32);
+    expect(hashes[0]?.token_hash).toEqual(
+      createHash('sha256').update(session.deviceToken).digest(),
+    );
   });
 
   it('writes no secret, code or token into the log', () => {
@@ -400,6 +431,9 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
     expect(log).toContain('request completed');
     for (const secret of secrets) {
       expect(log).not.toContain(secret);
+    }
+    for (const code of codes) {
+      expect(log).not.toMatch(new RegExp(`(?<![0-9A-Za-z])${code}(?![0-9A-Za-z])`));
     }
   });
 });

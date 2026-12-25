@@ -5,10 +5,8 @@ import {
   DataClassSchema,
   EVENT_SUBSCRIPTIONS,
   eventTypesMatching,
-  HEADERS,
   healthHttpStatus,
   HealthReportSchema,
-  IDEMPOTENCY_KEY_PATTERN,
   KNOWN_SCOPES,
   LoginMethodSchema,
   parseEvent,
@@ -46,12 +44,6 @@ describe('data classes, headers and scopes', () => {
   it('lists the four data classes', () => {
     expect(DataClassSchema.options).toEqual(['ordinary', 'personal', 'finance', 'health']);
     expect(DataClassSchema.safeParse('secret').success).toBe(false);
-  });
-
-  it('names the idempotency key header and its format', () => {
-    expect(HEADERS.idempotencyKey).toBe('idempotency-key');
-    expect(IDEMPOTENCY_KEY_PATTERN.test('0193f2a4-7c1e-7000-8000-000000000001')).toBe(true);
-    expect(IDEMPOTENCY_KEY_PATTERN.test('short')).toBe(false);
   });
 
   it('keeps every known scope in the <service>:<permission> form of its group', () => {

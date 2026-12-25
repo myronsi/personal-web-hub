@@ -18,7 +18,6 @@ export const ENROLMENT_TTL_SECONDS = 600;
 export const LOCK_AFTER_WRONG_CODES = 5;
 export const LOCK_WINDOW_SECONDS = 900;
 const DEVICE_TOKEN_BYTES = 32;
-const CODE_ATTEMPTS = 'auth:code-attempts';
 
 type AuditedType = 'auth.login.succeeded' | 'auth.login.failed' | 'auth.device.registered';
 type Failure = EventDataInput<'auth.login.failed'>;
@@ -49,8 +48,10 @@ export const hashDeviceToken = (token: string): Buffer =>
 
 const newDeviceToken = (): string => randomBytes(DEVICE_TOKEN_BYTES).toString('base64url');
 
-async function oneCodeAttemptAtATime(tx: Queryable): Promise<void> {
-  await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [CODE_ATTEMPTS]);
+const LOCKS = { enrolment: 1, codeAttempts: 2 } as const;
+
+async function takeLock(tx: Queryable, lock: keyof typeof LOCKS): Promise<void> {
+  await tx.query("SELECT pg_advisory_xact_lock(hashtext('auth'), $1)", [LOCKS[lock]]);
 }
 
 async function ensureNoOwner(db: Queryable): Promise<void> {
@@ -79,6 +80,7 @@ export class AuthStore {
 
   startEnrolment(): Promise<Enrolment> {
     return this.db.transaction(async (tx) => {
+      await takeLock(tx, 'enrolment');
       await ensureNoOwner(tx);
       const enrolment = {
         id: newUuidV7(),
@@ -100,7 +102,8 @@ export class AuthStore {
 
   confirmEnrolment(enrolmentId: string, code: string, device: Device): Promise<NewSession> {
     return this.committed(async (tx) => {
-      await oneCodeAttemptAtATime(tx);
+      await takeLock(tx, 'enrolment');
+      await takeLock(tx, 'codeAttempts');
       const locked = await this.lockedFor(tx, undefined);
       if (locked) {
         return locked;
@@ -132,7 +135,7 @@ export class AuthStore {
 
   login(code: string, device: Device): Promise<NewSession> {
     return this.committed(async (tx) => {
-      await oneCodeAttemptAtATime(tx);
+      await takeLock(tx, 'codeAttempts');
       const { rows } = await tx.query<{
         user_id: string;
         sealed_secret: string;

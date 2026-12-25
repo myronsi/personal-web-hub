@@ -1,6 +1,5 @@
 import {
   HEADERS,
-  IDEMPOTENCY_KEY_PATTERN,
   PROBLEM_CONTENT_TYPE,
   ProblemDetailsSchema,
   type ProblemDetails,
@@ -44,7 +43,7 @@ export interface ServiceRequestOptions {
   scopes?: readonly string[];
   actingUserId?: string;
   signal?: AbortSignal;
-  idempotencyKey?: string;
+  idempotent?: boolean;
 }
 
 export const IDEMPOTENT_METHODS: ReadonlySet<string> = new Set([
@@ -90,13 +89,7 @@ export class ServiceClient {
   ): Promise<T> {
     const url = this.resolve(path);
     const verb = method.toUpperCase();
-    if (
-      options.idempotencyKey !== undefined &&
-      !IDEMPOTENCY_KEY_PATTERN.test(options.idempotencyKey)
-    ) {
-      throw new Error('Invalid idempotency key');
-    }
-    const retryable = IDEMPOTENT_METHODS.has(verb) || options.idempotencyKey !== undefined;
+    const retryable = IDEMPOTENT_METHODS.has(verb) || options.idempotent === true;
     const attempts = 1 + (retryable ? (this.options.retries ?? DEFAULT_SERVICE_RETRIES) : 0);
     const signal = options.signal ?? AbortSignal.timeout(this.options.timeoutMs ?? 10_000);
     for (let attempt = 1; ; attempt += 1) {
@@ -139,9 +132,6 @@ export class ServiceClient {
     };
     if (options.body !== undefined) {
       headers['content-type'] = 'application/json';
-    }
-    if (options.idempotencyKey !== undefined) {
-      headers[HEADERS.idempotencyKey] = options.idempotencyKey;
     }
     const response = await this.fetchImpl(url, {
       method,

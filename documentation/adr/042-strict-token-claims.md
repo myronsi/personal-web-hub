@@ -7,6 +7,8 @@
 - `IdentityAssertionClaimsSchema` и `ServiceTokenClaimsSchema` в `@hub/contracts` — это
   `z.strictObject`. Токен с любым claim сверх перечисленных отклоняется, и сервис отвечает 401.
 - Identity assertion с `act` отклоняется, а не принимается молча с отброшенным `act`.
+- Вложенный `act` в service token тоже строгий: `act` с ключом сверх `sub`, в том числе цепочка
+  `act.act`, отклоняется.
 - auth выпускает identity assertions только через `TokenIssuer.issueIdentityAssertion`, который
   никогда не ставит `act`. Тест auth проверяет, что ни access token, ни assertion из
   `/v1/auth/verify` не содержат `act`.
