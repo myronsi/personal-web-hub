@@ -4,6 +4,8 @@ import {
   AUTH_ROUTES,
   LoginRequestSchema,
   REFRESH_COOKIE_NAME,
+  RefreshCookiesSchema,
+  RefreshRequestSchema,
   TotpConfirmRequestSchema,
   type LoginRequest,
   type SessionResponse,
@@ -18,6 +20,24 @@ import { AuthStore, SignInLocked, type NewSession } from './auth.store.js';
 import { base32, otpauthUri } from './totp.js';
 
 export const REFRESH_COOKIE_MAX_AGE_SECONDS = 90 * 24 * 60 * 60;
+
+const COOKIE_VALUE = new RegExp(`(?:^|;\\s*)${REFRESH_COOKIE_NAME}=([^;]*)`);
+
+export function presentedDeviceToken(body: unknown, cookieHeader = ''): string | undefined {
+  const inBody = typeof body === 'object' && body !== null && 'deviceToken' in body;
+  const cookie = COOKIE_VALUE.exec(cookieHeader)?.[1];
+  const fromBody = inBody ? RefreshRequestSchema.safeParse(body) : undefined;
+  const fromCookie =
+    cookie === undefined
+      ? undefined
+      : RefreshCookiesSchema.safeParse({ [REFRESH_COOKIE_NAME]: cookie });
+  if (fromBody?.success === false || fromCookie?.success === false) {
+    return undefined;
+  }
+  const tokens = new Set([fromBody?.data.deviceToken, fromCookie?.data[REFRESH_COOKIE_NAME]]);
+  tokens.delete(undefined);
+  return tokens.size === 1 ? [...tokens][0] : undefined;
+}
 
 export const refreshCookie = (deviceToken: string): string =>
   `${REFRESH_COOKIE_NAME}=${deviceToken}; HttpOnly; Secure; SameSite=Strict; ` +
@@ -73,6 +93,17 @@ export class AuthController {
   ): Promise<SessionResponse> {
     const session = this.store.login(body.code, body.device);
     return this.respond(await withRetryAfter(session, response), response);
+  }
+
+  @Post('refresh')
+  @HttpCode(200)
+  async refresh(
+    @Body() body: unknown,
+    @Headers('cookie') cookie: string | undefined,
+    @Res({ passthrough: true }) response: ServerResponse,
+  ): Promise<SessionResponse> {
+    const session = await this.store.refresh(presentedDeviceToken(body, cookie));
+    return this.respond(session, response);
   }
 
   @Get('verify')

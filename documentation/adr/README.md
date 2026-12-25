@@ -21,4 +21,5 @@ ADR 001–027 записаны в документе «Personal Web Hub — Те
 | [040](040-pull-deploys-and-rollback.md)           | Развёртывание: сервер сам забирает образы зелёного `main`, откат по проверкам здоровья                            |
 | [041](041-schema-owner-roles.md)                  | Владелец схемы и рабочая роль сервиса, миграции отдельным одноразовым шагом                                       |
 | [042](042-strict-token-claims.md)                 | Строгие claims: identity assertion и service token с неизвестным claim отклоняются                                |
+| [043](043-token-rotation-and-lock.md)             | Ротация device token на каждом refresh, отзыв при повторе, блокировка 5 кодов за 15 минут                         |
 | [044](044-client-generated-record-ids.md)         | Идентификатор новой заметки создаёт клиент, повтор create не делает вторую                                        |
