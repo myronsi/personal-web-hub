@@ -131,7 +131,12 @@ headers, `x-hub-identity` and `set-cookie` are redacted, and so is any key named
 `cookie` or `apiKey` at any depth (`censorSensitive`). A database error logged under `err` keeps
 only `code`, `message`, `routine` and `severity`, because `detail`, `where` and the query values
 can hold row data. For a data exception (SQLSTATE class 22) the quoted part of `message`, which is
-the rejected value, is replaced with `[redacted]`. `PinoNestLogger` makes Nest's own logs JSON lines too.
+the rejected value, is replaced with `[redacted]`.
+
+The same rules apply to `cause` and `aggregateErrors` (five levels, cycles skipped): a network
+error keeps only its code, nothing below the top level has a stack, and objects attached to an
+error are not copied. In a plain string among the nested errors the quoted part is redacted.
+`outbox.last_error` holds the same text. `PinoNestLogger` makes Nest's own logs JSON lines too.
 
 ## Database and migrations (ADR 033)
 

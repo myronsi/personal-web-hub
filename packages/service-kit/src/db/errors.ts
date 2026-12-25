@@ -8,6 +8,7 @@ const NETWORK_CODES: ReadonlySet<string> = new Set([
   'ENOTFOUND',
   'EPIPE',
   'ETIMEDOUT',
+  'UND_ERR_CONNECT_TIMEOUT',
 ]);
 const SERVER_UNAVAILABLE_CODE = /^(08|57P0[123]|53300)/;
 const DRIVER_FAILURE =
@@ -33,10 +34,16 @@ export function isServerError(value: unknown): value is ServerError {
   return typeof value === 'object' && value !== null && 'severity' in value;
 }
 
+export function redactQuoted(text: string): string {
+  return text.replace(/"[\s\S]*"/, '"[redacted]"').replace(/\b0x[0-9a-f]{2}\b/gi, '[redacted]');
+}
+
+export function networkCodeIn(text: string): string | undefined {
+  return text.split(/\W+/).find((word) => NETWORK_CODES.has(word));
+}
+
 export function redactedMessage({ code, message }: ServerError): string | undefined {
-  return code?.startsWith('22')
-    ? message?.replace(/"[\s\S]*"/, '"[redacted]"').replace(/\b0x[0-9a-f]{2}\b/gi, '[redacted]')
-    : message;
+  return code?.startsWith('22') && message !== undefined ? redactQuoted(message) : message;
 }
 
 export function connectionFailureCode(error: unknown): string | undefined {

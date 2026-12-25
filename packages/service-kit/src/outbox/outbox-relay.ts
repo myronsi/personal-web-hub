@@ -1,5 +1,6 @@
 import type { EventEnvelope } from '@hub/contracts';
-import { connectionFailureCode, isServerError, redactedMessage } from '../db/errors.js';
+import { connectionFailureCode } from '../db/errors.js';
+import { errorText } from '../logging/safe-error.js';
 import type { Logger } from '../logging/logger.js';
 import type { OutboxStore } from './outbox-store.js';
 
@@ -75,9 +76,11 @@ export class OutboxRelay {
             this.options.retryMaxMs,
             this.options.random,
           );
-          const raw = error instanceof Error ? error.message : String(error);
-          const message = isServerError(error) ? (redactedMessage(error) ?? raw) : raw;
-          await batch.markFailed(row.id, message, new Date(this.options.now().getTime() + delay));
+          await batch.markFailed(
+            row.id,
+            errorText(error),
+            new Date(this.options.now().getTime() + delay),
+          );
           const unavailable = connectionFailureCode(error) !== undefined;
           const level = unavailable || this.publishFailureLogged ? 'debug' : 'warn';
           this.publishFailureLogged ||= !unavailable;
