@@ -12,6 +12,26 @@ import {
 import { PgliteDatabase } from '../src/testing/pglite.js';
 
 describe('findSchemaViolations', () => {
+  it('refuses statements that would leave the migration transaction', () => {
+    for (const statement of [
+      'COMMIT',
+      'commit work',
+      'ROLLBACK',
+      'BEGIN',
+      'END',
+      'ABORT',
+      'START TRANSACTION',
+      "prepare transaction 'x'",
+    ]) {
+      expect(findSchemaViolations(`CREATE TABLE t (x int); ${statement};`, 'records')).toContain(
+        'controls the transaction',
+      );
+    }
+    const body = 'CREATE FUNCTION f() RETURNS int LANGUAGE plpgsql AS $$ BEGIN; RETURN 1; END $$;';
+    const caseExpression = 'SELECT CASE WHEN true THEN 1 END;';
+    expect(findSchemaViolations(`${body}\n${caseExpression}`, 'records')).toEqual([]);
+  });
+
   it('accepts plain DDL in the own schema', () => {
     expect(
       findSchemaViolations(
