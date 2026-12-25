@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import {
@@ -117,6 +117,14 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
     http()
       .post('/v1/auth/login')
       .send({ code, device: { name: 'Phone', platform: 'android' } });
+
+  const refresh = (body?: object, cookie?: string) => {
+    const call = http().post('/v1/auth/refresh');
+    if (cookie !== undefined) {
+      call.set('Cookie', cookie);
+    }
+    return body === undefined ? call : call.send(body);
+  };
 
   const audit = async () =>
     (
@@ -368,6 +376,113 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
     );
   });
 
+  it('refreshes from the body or the cookie and rotates the device token', async () => {
+    const byBody = await refresh({ deviceToken: second.deviceToken });
+    expect(byBody.status).toBe(200);
+    const rotated = SessionResponseSchema.parse(byBody.body);
+    expect(rotated).toMatchObject({ userId: second.userId, deviceId: second.deviceId });
+    expect(rotated.deviceToken).not.toBe(second.deviceToken);
+    expect(byBody.headers['set-cookie']?.[0]).toContain(`hub_refresh=${rotated.deviceToken};`);
+    const byCookie = await refresh(undefined, `theme=dark; hub_refresh=${rotated.deviceToken}`);
+    expect(byCookie.status).toBe(200);
+    const cookieSession = SessionResponseSchema.parse(byCookie.body);
+    const token = cookieSession.deviceToken;
+    const byBoth = await refresh({ deviceToken: token }, `hub_refresh=${token}`);
+    expect(byBoth.status).toBe(200);
+    second = SessionResponseSchema.parse(byBoth.body);
+    const probe = await throughGateway({ Authorization: `Bearer ${second.accessToken}` });
+    expect(probe?.status).toBe(200);
+    secrets.push(rotated.deviceToken, token, second.deviceToken, second.accessToken);
+  });
+
+  it('answers 401 to a missing, malformed, unknown, mismatched or idle device token', async () => {
+    const other = randomBytes(32).toString('base64url');
+    const refused: Record<string, [object?, string?]> = {
+      neither: [],
+      'empty body': [{}],
+      'short token': [{ deviceToken: 'abc' }],
+      'not a string': [{ deviceToken: 42 }],
+      'unknown token': [{ deviceToken: other }],
+      'short cookie': [undefined, 'hub_refresh=abc'],
+      'body and cookie differ': [{ deviceToken: second.deviceToken }, `hub_refresh=${other}`],
+    };
+    for (const [name, [body, cookie]] of Object.entries(refused)) {
+      const response = await refresh(body, cookie);
+      expect(response.status, name).toBe(401);
+      expect(response.headers['content-type'], name).toMatch(/application\/problem\+json/);
+    }
+    const idle = (days: number) =>
+      db().query(
+        'UPDATE devices SET last_used_at = now() - make_interval(days => $1) WHERE id = $2',
+        [days, second.deviceId],
+      );
+    await idle(91);
+    expect((await refresh({ deviceToken: second.deviceToken })).status).toBe(401);
+    await idle(89);
+    const back = await refresh({ deviceToken: second.deviceToken });
+    expect(back.status).toBe(200);
+    second = SessionResponseSchema.parse(back.body);
+    await db().query(
+      "UPDATE devices SET last_used_at = last_used_at - interval '2 days' WHERE id = $1",
+      [second.deviceId],
+    );
+    const later = await refresh({ deviceToken: second.deviceToken });
+    expect(later.status).toBe(200);
+    secrets.push(second.deviceToken, second.accessToken);
+    second = SessionResponseSchema.parse(later.body);
+    secrets.push(second.deviceToken, second.accessToken);
+    expect((await audit()).slice(-8)).toEqual([
+      ...Array<string>(7).fill('auth.login.failed invalid_token'),
+      'auth.login.failed expired',
+    ]);
+  });
+
+  const revokedAt = async (deviceId: string) =>
+    (
+      await db().query<{ revoked_at: Date | null }>(
+        'SELECT revoked_at FROM devices WHERE id = $1',
+        [deviceId],
+      )
+    ).rows[0]?.revoked_at;
+
+  it('revokes the device when any replaced device token comes back', async () => {
+    const stolen = second.deviceToken;
+    const thief = SessionResponseSchema.parse((await refresh({ deviceToken: stolen })).body);
+    const thiefAgain = SessionResponseSchema.parse(
+      (await refresh({ deviceToken: thief.deviceToken })).body,
+    );
+    secrets.push(thief.deviceToken, thief.accessToken, thiefAgain.deviceToken);
+    secrets.push(thiefAgain.accessToken);
+    expect(await revokedAt(second.deviceId)).toBeNull();
+    expect((await refresh({ deviceToken: stolen })).status).toBe(401);
+    expect(await revokedAt(second.deviceId)).toBeInstanceOf(Date);
+    expect((await refresh({ deviceToken: thiefAgain.deviceToken })).status).toBe(401);
+    expect((await audit()).slice(-3)).toEqual([
+      'auth.device.revoked security',
+      'auth.login.failed revoked',
+      'auth.login.failed revoked',
+    ]);
+    const first = await refresh({ deviceToken: session.deviceToken });
+    expect(first.status).toBe(200);
+    session = SessionResponseSchema.parse(first.body);
+    secrets.push(session.deviceToken, session.accessToken);
+  });
+
+  it('lets one of parallel refreshes with one token win, and revokes the device', async () => {
+    const shared = session.deviceToken;
+    const answers = await Promise.all(
+      Array.from({ length: 4 }, () => refresh({ deviceToken: shared })),
+    );
+    expect(answers.map(({ status }) => status).sort()).toEqual([200, 401, 401, 401]);
+    session = SessionResponseSchema.parse(answers.find(({ status }) => status === 200)?.body);
+    secrets.push(session.deviceToken, session.accessToken);
+    expect(await revokedAt(session.deviceId)).toBeInstanceOf(Date);
+    expect((await audit()).slice(-4)).toEqual([
+      'auth.device.revoked security',
+      ...Array<string>(3).fill('auth.login.failed revoked'),
+    ]);
+  });
+
   it('locks sign-in for 15 minutes after five wrong codes, even for the right code', async () => {
     await db().query("UPDATE audit_log SET at = at - interval '16 minutes'");
     await db().query('UPDATE totp_credentials SET last_step = 0');
@@ -401,6 +516,7 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
       'totp_enrolments',
       'totp_credentials',
       'devices',
+      'replaced_device_tokens',
       'audit_log',
       'outbox',
     ];
