@@ -338,11 +338,12 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
       'auth.login.succeeded totp',
       'auth.login.failed invalid_code',
     ]);
-    const outbox = await db().query<{ type: string }>(
-      'SELECT type FROM outbox ORDER BY created_at',
-    );
-    expect(outbox.rows.map(({ type }) => type)).toEqual(
-      (await audit()).map((line) => line.split(' ')[0]),
+    const pairs = async (sql: string) =>
+      (await db().query<{ type: string; data: unknown }>(sql)).rows
+        .map(({ type, data }) => JSON.stringify([type, data]))
+        .sort();
+    expect(await pairs("SELECT type, payload -> 'data' AS data FROM outbox")).toEqual(
+      await pairs('SELECT type, data FROM audit_log'),
     );
   });
 
