@@ -7,7 +7,6 @@ export const HEADERS = {
   userId: 'x-hub-user-id',
   deviceId: 'x-hub-device-id',
   identity: 'x-hub-identity',
-  idempotencyKey: 'idempotency-key',
 } as const;
 
 export const FORWARD_AUTH_RESPONSE_HEADERS = [
@@ -17,8 +16,6 @@ export const FORWARD_AUTH_RESPONSE_HEADERS = [
 ] as const;
 
 export const REQUEST_ID_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
-
-export const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
 
 export const JWT_PATTERN = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
 

@@ -23,8 +23,12 @@ export const NoteFieldsSchema = z
   .meta({ id: 'NoteFields' });
 
 export const CreateNoteRequestSchema = z
-  .object({ type: z.literal('note'), fields: NoteFieldsSchema })
-  .meta({ id: 'CreateNoteRequest' });
+  .object({ id: z.uuidv7().lowercase(), type: z.literal('note'), fields: NoteFieldsSchema })
+  .meta({
+    id: 'CreateNoteRequest',
+    description:
+      'The client makes the id. A repeat of the same create answers 200 with the note as it is now.',
+  });
 
 export const UpdateNoteRequestSchema = z
   .object({

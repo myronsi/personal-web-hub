@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { IDENTITY_ASSERTION_AUDIENCE, SCOPES, TOKEN_ALGORITHM } from '@hub/contracts';
+import { IDENTITY_ASSERTION_AUDIENCE, newUuidV7, SCOPES, TOKEN_ALGORITHM } from '@hub/contracts';
 import {
   NoteRecordPageSchema as RecordPage,
   NoteRecordSchema as NoteRecord,
@@ -69,11 +69,14 @@ describe.skipIf(!inject('dockerAvailable'))('records notes on real Postgres', ()
     return { authorization: `Bearer ${token}` };
   }
 
+  const noteRequest = (title: string, body = '') => ({
+    id: newUuidV7(),
+    type: 'note',
+    fields: { title, body },
+  });
+
   async function createNote(userId: string, title: string, body = `${title} body`) {
-    const response = await api('post', '/v1/records', userId, {
-      type: 'note',
-      fields: { title, body },
-    });
+    const response = await api('post', '/v1/records', userId, noteRequest(title, body));
     expect(response.status).toBe(201);
     return NoteRecord.parse(response.body);
   }
@@ -141,6 +144,91 @@ describe.skipIf(!inject('dockerAvailable'))('records notes on real Postgres', ()
       },
     ]);
     expect(JSON.stringify(events)).not.toContain('Groceries');
+  });
+
+  const stored = async (id: string) =>
+    (
+      await app.get<Database>(DATABASE).query(
+        `SELECT (SELECT count(*)::int FROM records WHERE id = $1) AS records,
+         (SELECT count(*)::int FROM record_versions WHERE record_id = $1) AS versions`,
+        [id],
+      )
+    ).rows[0];
+
+  it('answers a repeated create with the same note and writes nothing new', async () => {
+    const request = noteRequest('Once', 'body');
+    const first = await api('post', '/v1/records', 'user-repeat', request);
+    const second = await api('post', '/v1/records', 'user-repeat', request);
+    expect([first.status, second.status]).toEqual([201, 200]);
+    expect(second.body).toEqual(first.body);
+    expect(await stored(request.id)).toEqual({ records: 1, versions: 1 });
+    expect(await outbox(`records:note:${request.id}`)).toHaveLength(1);
+  });
+
+  it('answers a repeat after an edit with the note as it is now', async () => {
+    const request = noteRequest('Draft', 'first');
+    const url = `/v1/records/records:note:${request.id}`;
+    await api('post', '/v1/records', 'user-repeat', request);
+    await api('patch', url, 'user-repeat', { baseRevision: 1, fields: { body: 'second' } });
+    const repeat = await api('post', '/v1/records', 'user-repeat', request);
+    expect(repeat.status).toBe(200);
+    expect(NoteRecord.parse(repeat.body)).toMatchObject({
+      revision: 2,
+      fields: { title: 'Draft', body: 'second' },
+    });
+    expect(await stored(request.id)).toEqual({ records: 1, versions: 2 });
+    const types = (await outbox(`records:note:${request.id}`)).map((event) => event.type);
+    expect(types).toEqual(['records.record.created', 'records.record.updated']);
+  });
+
+  it('answers the same 409 to other content and to another owner', async () => {
+    const request = noteRequest('Taken', 'body');
+    await api('post', '/v1/records', 'user-repeat', request);
+    const answers = [
+      await api('post', '/v1/records', 'user-repeat', {
+        ...request,
+        fields: { title: 'Taken', body: 'other' },
+      }),
+      await api('post', '/v1/records', 'user-b', request),
+      await api('post', '/v1/records', 'user-b', {
+        ...request,
+        fields: { title: 'Guess', body: '' },
+      }),
+    ];
+    expect(answers.map((answer) => answer.status)).toEqual([409, 409, 409]);
+    const bodies = answers.map(({ body }) => ({ ...(body as object), requestId: undefined }));
+    expect(new Set(bodies.map((body) => JSON.stringify(body))).size).toBe(1);
+    expect(await stored(request.id)).toEqual({ records: 1, versions: 1 });
+  });
+
+  it('makes one note and one event out of parallel creates with one id', async () => {
+    const headers = await as('user-parallel');
+    for (let round = 0; round < 3; round += 1) {
+      const request = noteRequest(`Twin ${round}`);
+      const responses = await Promise.all(
+        Array.from({ length: 6 }, () => api('post', '/v1/records', headers, request)),
+      );
+      expect(responses.map((response) => response.status).sort()).toEqual([
+        200, 200, 200, 200, 200, 201,
+      ]);
+      expect(new Set(responses.map((response) => JSON.stringify(response.body))).size).toBe(1);
+      expect(await stored(request.id)).toEqual({ records: 1, versions: 1 });
+      expect(await outbox(`records:note:${request.id}`)).toHaveLength(1);
+
+      const other = noteRequest('Rival');
+      const rivals = await Promise.all(
+        Array.from({ length: 6 }, (_, i) =>
+          api('post', '/v1/records', headers, {
+            ...other,
+            fields: { title: 'Rival', body: `writer ${i}` },
+          }),
+        ),
+      );
+      expect(rivals.map((response) => response.status).sort()).toEqual([
+        201, 409, 409, 409, 409, 409,
+      ]);
+      expect(await outbox(`records:note:${other.id}`)).toHaveLength(1);
+    }
   });
 
   it('lists the own notes newest first with a cursor', async () => {
@@ -219,7 +307,7 @@ describe.skipIf(!inject('dockerAvailable'))('records notes on real Postgres', ()
 
   it('accepts a body of 50 000 three-byte characters and refuses one more', async () => {
     await createNote('user-a', 'Long', '€'.repeat(50_000));
-    const tooLong = { type: 'note', fields: { title: 'Long', body: '€'.repeat(50_001) } };
+    const tooLong = noteRequest('Long', '€'.repeat(50_001));
     expect((await api('post', '/v1/records', 'user-a', tooLong)).status).toBe(400);
   });
 
@@ -228,15 +316,9 @@ describe.skipIf(!inject('dockerAvailable'))('records notes on real Postgres', ()
     expect(note.fields).toEqual({ title: 'Emoji 📝 and 日本語', body: 'Body 🎉 中文' });
     const url = `/v1/records/${note.id}`;
     for (const bad of ['before\u0000after', 'lone \ud800 surrogate', 'lone \udfff low']) {
-      const created = await api('post', '/v1/records', 'user-a', {
-        type: 'note',
-        fields: { title: 'Bad', body: bad },
-      });
+      const created = await api('post', '/v1/records', 'user-a', noteRequest('Bad', bad));
       expect(created.status).toBe(400);
-      const titled = await api('post', '/v1/records', 'user-a', {
-        type: 'note',
-        fields: { title: bad, body: '' },
-      });
+      const titled = await api('post', '/v1/records', 'user-a', noteRequest(bad));
       expect(titled.status).toBe(400);
       const patched = await api('patch', url, 'user-a', { baseRevision: 1, fields: { body: bad } });
       expect(patched.status).toBe(400);
@@ -245,7 +327,7 @@ describe.skipIf(!inject('dockerAvailable'))('records notes on real Postgres', ()
   });
 
   it('lets only ai create notes, and only for a user', async () => {
-    const body = { type: 'note', fields: { title: 'From chat', body: '' } };
+    const body = noteRequest('From chat');
     const write = [SCOPES.records.write];
     const created = await api(
       'post',
@@ -282,10 +364,7 @@ describe.skipIf(!inject('dockerAvailable'))('records notes on real Postgres', ()
       'x-hub-device-id': 'device-1',
       'x-hub-identity': assertion,
     };
-    const created = await api('post', '/v1/records', headers, {
-      type: 'note',
-      fields: { title: 'Mine', body: '' },
-    });
+    const created = await api('post', '/v1/records', headers, noteRequest('Mine'));
     expect(created.body).toMatchObject({ createdBy: 'user' });
     expect((await api('get', `/v1/records/${created.body.id}`, 'user-b')).status).toBe(404);
   });
@@ -301,7 +380,7 @@ describe.skipIf(!inject('dockerAvailable'))('records notes on real Postgres', ()
     const before = await count();
     const author = { ownerId: 'user-rollback', createdBy: 'user' } as const;
     const failing = db.transaction(async (tx) => {
-      await app.get(NotesStore).create(tx, author, { title: 'x', body: '' });
+      await app.get(NotesStore).create(tx, author, newUuidV7(), { title: 'x', body: '' });
       throw new Error('rollback');
     });
     await expect(failing).rejects.toThrow('rollback');

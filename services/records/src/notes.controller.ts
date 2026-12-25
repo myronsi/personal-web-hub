@@ -20,7 +20,18 @@ import {
   type Database,
   type Principal,
 } from '@hub/service-kit';
-import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Inject,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Res,
+} from '@nestjs/common';
 import { NotesStore, type Author } from './notes.store.js';
 
 function authorOf(principal: Principal): Author {
@@ -71,11 +82,21 @@ export class NotesController {
   async create(
     @Body(new Zod(CreateSchema)) body: CreateNoteRequest,
     @CurrentPrincipal() principal: Principal,
+    @Res({ passthrough: true }) response: { status(code: number): unknown },
   ) {
     const author = authorOf(principal);
-    const note = await this.db.transaction((tx) => this.store.create(tx, author, body.fields));
-    this.relay.wake();
-    return note;
+    const result = await this.db.transaction((tx) =>
+      this.store.create(tx, author, body.id, body.fields),
+    );
+    if (result === 'conflict') {
+      throw ProblemError.conflict('This id is already taken');
+    }
+    if (result.created) {
+      this.relay.wake();
+    } else {
+      response.status(200);
+    }
+    return result.note;
   }
 
   @Get()

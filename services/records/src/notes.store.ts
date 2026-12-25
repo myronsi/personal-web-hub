@@ -1,4 +1,4 @@
-import { formatGlobalId, newUuidV7 } from '@hub/contracts';
+import { formatGlobalId } from '@hub/contracts';
 import type { NoteFields, NoteRecord, NoteVersion } from '@hub/contracts/api/records';
 import { DATABASE, Outbox, type Database, type Queryable } from '@hub/service-kit';
 import { Inject, Injectable } from '@nestjs/common';
@@ -58,13 +58,30 @@ export class NotesStore {
     @Inject(Outbox) private readonly outbox: Outbox,
   ) {}
 
-  async create(tx: Queryable, author: Author, fields: NoteFields): Promise<NoteRecord> {
-    const id = newUuidV7();
-    await tx.query(
-      'INSERT INTO records (id, owner_id, type, revision, created_by) VALUES ($1, $2, $3, 1, $4)',
+  async create(
+    tx: Queryable,
+    author: Author,
+    id: string,
+    fields: NoteFields,
+  ): Promise<{ note: NoteRecord; created: boolean } | 'conflict'> {
+    const { rowCount } = await tx.query(
+      `INSERT INTO records (id, owner_id, type, revision, created_by) VALUES ($1, $2, $3, 1, $4)
+       ON CONFLICT (id) DO NOTHING`,
       [id, author.ownerId, 'note', author.createdBy],
     );
-    return this.saveVersion(tx, author, id, 1, fields, Object.keys(fields));
+    if (rowCount) {
+      const note = await this.saveVersion(tx, author, id, 1, fields, Object.keys(fields));
+      return { note, created: true };
+    }
+    const { rows } = await tx.query(
+      `SELECT 1 FROM records r JOIN record_versions v ON v.record_id = r.id
+       WHERE r.id = $1 AND r.owner_id = $2 AND r.type = $3 AND v.revision = 1 AND v.fields = $4`,
+      [id, author.ownerId, 'note', fields],
+    );
+    if (!rows[0]) {
+      return 'conflict';
+    }
+    return { note: (await this.get(tx, author.ownerId, id)) as NoteRecord, created: false };
   }
 
   async update(
