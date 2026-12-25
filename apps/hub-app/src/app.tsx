@@ -6,9 +6,5 @@ import { SignIn } from './sign-in.js';
 
 export function App({ auth, ai }: { auth: AuthClient; ai: AiClient }) {
   const [session, setSession] = useState<SessionResponse>();
-  return session ? (
-    <Chat ai={ai} accessToken={session.accessToken} />
-  ) : (
-    <SignIn auth={auth} onSignedIn={setSession} />
-  );
+  return session ? <Chat ai={ai} /> : <SignIn auth={auth} onSignedIn={setSession} />;
 }

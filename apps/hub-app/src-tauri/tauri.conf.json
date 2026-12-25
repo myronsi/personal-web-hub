@@ -6,6 +6,6 @@
   "build": { "beforeBuildCommand": "pnpm --filter hub-app... build", "frontendDist": "../dist" },
   "app": {
     "windows": [{ "title": "Personal Web Hub" }],
-    "security": { "csp": "default-src 'self'" }
+    "security": { "csp": "default-src 'self'; connect-src http://127.0.0.1:8080" }
   }
 }
