@@ -42,6 +42,7 @@ await runService(AppModule.register({ config }), {
 | `DATABASE_URL`                          | Connection of the service's own role `svc_<service>`, which has rights only on its schema. |
 | `DATABASE_SCHEMA`                       | Defaults to `SERVICE_NAME`; a plain identifier.                                            |
 | `DATABASE_CONNECT_TIMEOUT_MS`           | Longest wait for a new or a free connection, 100 to 60000; default 3000.                   |
+| `DATABASE_QUERY_TIMEOUT_MS`             | Longest wait for one query, 100 to 600000; default 5000.                                   |
 | `BUS_DATABASE_URL`                      | Connection of the shared role `hub_bus` that owns the pg-boss schema.                      |
 | `BUS_SCHEMA`                            | Default `pgboss`.                                                                          |
 | `SERVICE_JWT_PRIVATE_JWK`               | This service's Ed25519 private key as one line of JSON.                                    |
@@ -152,6 +153,11 @@ error are not copied. In a plain string among the nested errors the quoted part 
   become `DatabaseUnavailableError`, answered with `503`, and are logged as a code and `connection
 failed`, without host or stack. `/healthz` logs one line when it starts failing and one when it
   recovers; its requests are logged at `debug`.
+  A query that is not answered within `DATABASE_QUERY_TIMEOUT_MS` (default 5000) fails the same
+  way and its connection is discarded, so a frozen database cannot hold a request. If the query
+  was a `COMMIT`, the change may still be applied: the `503` says so in `detail`, and the caller
+  reads the record before retrying. `migrate()` has no query limit, and neither has the pg-boss
+  pool, which runs its own schema migrations.
 - Migrations: `loadMigrations(dir)` reads `NNNN_name.sql` ordered by name; a migration's id is
   its file name without `.sql`. `runMigrations({ db, migrations: [...serviceKitMigrations,
 ...own], log? })` applies pending ones in one transaction under an advisory lock (safe when

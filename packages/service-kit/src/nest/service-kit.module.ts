@@ -100,6 +100,7 @@ export class ServiceKitModule implements NestModule {
             applicationName: config.service,
             logger,
             connectTimeoutMs: config.database.connectTimeoutMs,
+            queryTimeoutMs: config.database.queryTimeoutMs,
           }),
         inject: [LOGGER],
       },

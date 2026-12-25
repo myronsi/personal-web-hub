@@ -12,12 +12,15 @@ const NETWORK_CODES: ReadonlySet<string> = new Set([
 ]);
 const SERVER_UNAVAILABLE_CODE = /^(08|57P0[123]|53300)/;
 const DRIVER_FAILURE =
-  /^(Connection terminated|timeout exceeded when trying to connect|Client has encountered a connection error)/;
+  /^(Connection terminated|Query read timeout|timeout exceeded when trying to connect|Client has encountered a connection error)/;
 
 export const CONNECTION_FAILED = 'connection failed';
 
 export class DatabaseUnavailableError extends Error {
-  constructor(readonly code: string) {
+  constructor(
+    readonly code: string,
+    readonly writeMayApply = false,
+  ) {
     super('database unavailable');
     this.name = 'DatabaseUnavailableError';
   }

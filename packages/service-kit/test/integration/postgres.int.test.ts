@@ -259,6 +259,95 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
     await holder;
   });
 
+  it('a frozen database cannot hold a query past the limit, and the pool recovers', async () => {
+    const records = serviceDb('records', { max: 2, queryTimeoutMs: 1000 });
+    await records.query('CREATE TABLE IF NOT EXISTS frozen (id int)');
+    const runtime = await getContainerRuntimeClient();
+    const postgres = runtime.container.getById(container!.getId());
+    onTestFinished(async () => {
+      await postgres.unpause().catch(() => undefined);
+    });
+    let paused = 0;
+
+    await expect(
+      records.transaction(async (tx) => {
+        await tx.query('INSERT INTO frozen VALUES (1)');
+        await postgres.pause();
+        paused = Date.now();
+        await tx.query('INSERT INTO frozen VALUES (2)');
+      }),
+    ).rejects.toMatchObject({ code: 'ETIMEDOUT', writeMayApply: false });
+    expect(Date.now() - paused).toBeLessThan(2500);
+    await expect(records.query('SELECT 1')).rejects.toMatchObject({
+      name: 'DatabaseUnavailableError',
+    });
+    expect(records.pool.totalCount).toBe(0);
+
+    await postgres.unpause();
+    await expect(records.query('SELECT id FROM frozen')).resolves.toMatchObject({ rows: [] });
+  });
+
+  it('the outbox relay and the queue consumer carry on by themselves after a freeze', async () => {
+    const busUrl = url('hub_bus', SYNTHETIC_TEST_PASSWORDS.HUB_BUS_DB_PASSWORD);
+    const bus = (service: 'records' | 'notifications') =>
+      new PgBossBus({ service, logger: silent, connectionString: busUrl });
+    const recordsBus = bus('records');
+    const notificationsBus = bus('notifications');
+    await recordsBus.start();
+    await notificationsBus.start();
+    opened.push({ close: () => recordsBus.stop() }, { close: () => notificationsBus.stop() });
+
+    const records = serviceDb('records', { queryTimeoutMs: 1000 });
+    const notifications = serviceDb('notifications', { queryTimeoutMs: 1000 });
+    const handled: string[] = [];
+    const consumer = new EventConsumer('notifications', notifications, silent);
+    consumer.on('records.record.deleted', (event) => {
+      handled.push(event.id);
+      return Promise.resolve();
+    });
+    await consumer.attach(notificationsBus);
+
+    const enqueue = () =>
+      records.transaction((tx) =>
+        new Outbox('records').enqueue(tx, 'records.record.deleted', {
+          recordId: 'records:task:4',
+          recordType: 'task',
+        }),
+      );
+    const runtime = await getContainerRuntimeClient();
+    const postgres = runtime.container.getById(container!.getId());
+    let frozen = false;
+    const relay = new OutboxRelay(
+      new PgOutboxStore(records),
+      {
+        publish: async (event) => {
+          if (!frozen) {
+            await postgres.pause();
+            frozen = true;
+          }
+          await recordsBus.publish(event);
+        },
+      },
+      silent,
+      { pollIntervalMs: 200 },
+    );
+    onTestFinished(async () => {
+      await postgres.unpause().catch(() => undefined);
+      await relay.stop();
+    });
+
+    const first = await enqueue();
+    relay.start();
+    await expect.poll(() => frozen).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 2500));
+    expect(handled).not.toContain(first.id);
+    await postgres.unpause();
+
+    await expect.poll(() => handled, { timeout: 30_000, interval: 250 }).toContain(first.id);
+    const second = await enqueue();
+    await expect.poll(() => handled, { timeout: 30_000, interval: 250 }).toContain(second.id);
+  });
+
   it('a running service survives a Postgres restart', async () => {
     const uncaught = recordUncaughtErrors();
     const { config } = await createTestConfig('records', {

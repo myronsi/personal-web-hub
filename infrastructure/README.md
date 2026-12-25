@@ -165,6 +165,7 @@ Variables the service blocks add to `.env` (and to `.env.example`, empty):
 | `HUB_TRUSTED_JWKS`                    | Public keys of all services: `{"auth":{…},"ai":{…},"records":{…},"notifications":{…}}`.                      |
 | `LOG_LEVEL`                           | Default `info`.                                                                                              |
 | `DATABASE_CONNECT_TIMEOUT_MS`         | How long a service waits for a database connection; default `3000`.                                          |
+| `DATABASE_QUERY_TIMEOUT_MS`           | How long a service waits for one query; default `5000`.                                                      |
 | `HUB_VERSION`                         | Reported by `/healthz` as `SERVICE_VERSION`; default `dev`.                                                  |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | ai only.                                                                                                     |
 
