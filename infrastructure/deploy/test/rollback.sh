@@ -112,7 +112,7 @@ release() {
   [ "${2:-}" != escaping ] || ln -s /etc "$src/infrastructure/outside"
   case "${2:-}" in
     crash) sed -i "s/'sleep 3600'/'exit 1'/" "$src/infrastructure/compose.yaml" ;;
-    crash-loop) sed -i -e "s/'sleep 3600'/'exit 1'/" -e "s|test: \['CMD', 'test', '-f', '/healthy'\]|disable: true|" "$src/infrastructure/compose.yaml" ;;
+    crash-loop) sed -i -e "s/'sleep 3600'/'exit 1'/" -e '/healthcheck:/d' -e "/test: \['CMD', 'test'/d" -e '/interval: 1s/d' -e '/retries: 3/d' "$src/infrastructure/compose.yaml" ;;
     quits) sed -i "s/'sleep 3600'/'exit 0'/" "$src/infrastructure/compose.yaml" ;;
     broken-step) sed -i "s/command: \['sh', '-c', 'exit 0'\]/command: ['sh', '-c', 'exit 1']/" "$src/infrastructure/compose.yaml" ;;
     slow) sed -i 's/interval: 1s/interval: 1h/' "$src/infrastructure/compose.yaml" ;;

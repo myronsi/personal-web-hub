@@ -35,6 +35,8 @@ Needs Docker with Compose, `curl`, `python3` and `flock`; Ubuntu ships all but D
      `core services`; add `llm` only once a model file is in `LLM_MODELS_DIR`.
    - `HUB_HEALTH_TIMEOUT` — seconds to wait for health checks, default `240`; the `llm`
      healthcheck reaches `unhealthy` after about 210 s.
+   - `HUB_SETTLE_SECONDS` — seconds between the two looks at the containers after `up`,
+     default `5`.
    - `HUB_BIND_ADDRESS` — `127.0.0.1` or the server's Tailscale address; `check-compose.py`
      refuses every other address.
    - every other key of `.env.example`, see `../README.md`. Generate each password with
@@ -71,7 +73,9 @@ pull is refused (`../README.md`, "Checking that a new image is public"). Until t
   is rolled back and the running commit's images stay.
 - Only failed health checks mark a commit failed: a container `unhealthy`, `restarting` or
   `dead`, or `exited`, with any code for a long-running service and with a non-zero code for a
-  one-shot step. Anything else is retried at the next run: a broken unpack, a refused signature,
+  one-shot step. The containers are looked at twice, `HUB_SETTLE_SECONDS` apart, and a container
+  that restarted in between counts as `restarting`: a crash-looping service without a healthcheck
+  is `running` for a moment between its crashes, and Compose answers success for it. Anything else is retried at the next run: a broken unpack, a refused signature,
   a server setting that breaks a limit (fix `hub.env`), a busy port or Docker going away during
   `up`, and a service still `starting` after the timeout, logged as
   `rollback: <sha> did not start (…, not marked failed), …`.
