@@ -1,54 +1,42 @@
-import { TotpCodeSchema, type SessionResponse } from '@hub/contracts/api/auth';
-import { useState, type SyntheticEvent } from 'react';
+import type { Device, SessionResponse, TotpEnrolmentResponse } from '@hub/contracts/api/auth';
 import type { AuthClient } from './clients.js';
+import { CodeForm } from './code-form.js';
 import { useSubmit } from './use-submit.js';
 
 interface SignInProps {
   auth: AuthClient;
+  device: Device;
+  notice: string;
   onSignedIn: (session: SessionResponse) => void;
+  onEnrolment: (enrolment: TotpEnrolmentResponse) => void;
 }
 
-export function SignIn({ auth, onSignedIn }: SignInProps) {
-  const [code, setCode] = useState('');
-  const { error, setError, pending, run } = useSubmit('Code not accepted.');
+export function SignIn({ auth, device, notice, onSignedIn, onEnrolment }: SignInProps) {
+  const setup = useSubmit({ 409: 'This Hub is already set up. Sign in with your code.' });
 
-  function signIn(event: SyntheticEvent) {
-    event.preventDefault();
-    if (pending) return;
-    const parsed = TotpCodeSchema.safeParse(code);
-    if (!parsed.success) {
-      setError(parsed.error.issues[0]?.message ?? '');
-      return;
-    }
-    void run(async () => {
-      const device = { name: 'Browser', platform: 'web' } as const;
-      onSignedIn(await auth.login({ code: parsed.data, device }));
+  function startSetup() {
+    if (setup.pending) return;
+    void setup.run(async () => {
+      onEnrolment(await auth.enrol());
     });
   }
 
   return (
     <main>
       <h1>Personal Web Hub</h1>
-      <form onSubmit={signIn}>
-        <label htmlFor="code">6-digit code</label>
-        <input
-          id="code"
-          value={code}
-          onChange={(event) => {
-            setCode(event.target.value);
-          }}
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          autoFocus
-          readOnly={pending}
-          aria-invalid={error !== ''}
-          aria-describedby="code-error"
-        />
-        <button aria-disabled={pending}>{pending ? 'Signing in…' : 'Sign in'}</button>
-      </form>
-      <p id="code-error" role="alert">
-        {error}
-      </p>
+      <p role="status">{notice}</p>
+      <CodeForm
+        submitLabel="Sign in"
+        messages={{ 401: 'Code not accepted.' }}
+        onCode={async (code) => {
+          onSignedIn(await auth.login({ code, device }));
+        }}
+      />
+      <h2>First device?</h2>
+      <button type="button" onClick={startSetup} aria-disabled={setup.pending}>
+        Set up this Hub
+      </button>
+      <p role="alert">{setup.error}</p>
     </main>
   );
 }

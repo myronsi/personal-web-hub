@@ -1,14 +1,18 @@
 import { useState } from 'react';
 import { ApiError } from './clients.js';
 
-function describeError(error: unknown, unauthorized: string): string {
+export type ErrorMessages = Partial<Record<number, string>>;
+
+export const SESSION_ENDED = 'Your session has ended. Sign in again.';
+
+function describeError(error: unknown, messages: ErrorMessages): string {
   if (!(error instanceof ApiError)) return 'Cannot reach the Hub. Check the network and try again.';
-  if (error.problem.status === 401) return unauthorized;
-  if (error.problem.status === 429) return 'Too many tries. Wait a moment and try again.';
-  return 'The Hub had an error. Try again.';
+  const { status } = error.problem;
+  if (status === 429) return 'Too many tries. Wait a moment and try again.';
+  return messages[status] ?? 'The Hub had an error. Try again.';
 }
 
-export function useSubmit(unauthorized: string) {
+export function useSubmit(messages: ErrorMessages) {
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
 
@@ -18,7 +22,7 @@ export function useSubmit(unauthorized: string) {
     try {
       await action();
     } catch (caught) {
-      setError(describeError(caught, unauthorized));
+      setError(describeError(caught, messages));
     } finally {
       setPending(false);
     }

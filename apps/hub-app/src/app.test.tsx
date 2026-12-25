@@ -1,126 +1,271 @@
 import { problem } from '@hub/contracts';
 import { SendMessageRequestSchema } from '@hub/contracts/api/ai';
-import { cleanup, render, screen } from '@testing-library/react';
+import type { SessionResponse, TotpEnrolmentResponse } from '@hub/contracts/api/auth';
+import type { NoteRecord } from '@hub/contracts/api/records';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './app.js';
-import { ApiError, type AiClient, type AuthClient } from './clients.js';
-import { FAKE_TOTP_CODE, fakeAiClient, fakeAuthClient } from './fake-clients.js';
+import { ApiError, type AiClient, type AuthClient, type RecordsClient } from './clients.js';
+import { notesAiClient } from './notes-ai-client.js';
 
 afterEach(cleanup);
 
-function start(auth: AuthClient = fakeAuthClient, ai: AiClient = fakeAiClient) {
-  render(<App auth={auth} ai={ai} />);
-  return userEvent.setup();
+const GOOD_CODE = '123456';
+const DEVICE = { name: 'Browser', platform: 'web' } as const;
+const SESSION: SessionResponse = {
+  accessToken: 'header.payload.signature',
+  tokenType: 'Bearer',
+  expiresIn: 600,
+  userId: 'user-1',
+  deviceId: 'device-1',
+  deviceToken: 'd'.repeat(32),
+};
+const ENROLMENT: TotpEnrolmentResponse = {
+  enrolmentId: '01900000-0000-7000-8000-000000000001',
+  secret: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567',
+  otpauthUri: 'otpauth://totp/Hub:owner?secret=ABCDEFGHIJKLMNOPQRSTUVWXYZ234567',
+  expiresAt: '2026-12-25T12:00:00Z',
+};
+
+const unauthorized = () => Promise.reject(new ApiError(problem(401)));
+const byCode = ({ code }: { code: string }) =>
+  code === GOOD_CODE ? Promise.resolve(SESSION) : unauthorized();
+
+function stubAuth(overrides: Partial<AuthClient> = {}): AuthClient {
+  return {
+    enrol: () => Promise.resolve(ENROLMENT),
+    confirm: byCode,
+    login: byCode,
+    refresh: unauthorized,
+    ...overrides,
+  };
 }
 
-async function openChat(ai: AiClient) {
-  const user = start(fakeAuthClient, ai);
-  await user.keyboard(`${FAKE_TOTP_CODE}{Enter}`);
+function noteFor(text: string, index: number): NoteRecord {
+  const at = new Date(Date.UTC(2026, 11, 25, 9, index)).toISOString();
+  return {
+    id: `records:note:n${String(index)}`,
+    type: 'note',
+    revision: 1,
+    fields: { title: text, body: text },
+    createdAt: at,
+    createdBy: 'user',
+    updatedAt: at,
+  };
+}
+
+function memoryRecords(): RecordsClient & { saved: NoteRecord[] } {
+  const saved: NoteRecord[] = [];
+  return {
+    saved,
+    create: vi.fn<RecordsClient['create']>((request) => {
+      const note = { ...noteFor(request.fields.title, saved.length), fields: request.fields };
+      saved.push(note);
+      return Promise.resolve(note);
+    }),
+    list: () => Promise.resolve({ items: saved.toReversed(), nextCursor: null }),
+  };
+}
+
+function start(options: { auth?: AuthClient; ai?: AiClient; records?: RecordsClient } = {}) {
+  const records = options.records ?? memoryRecords();
+  const session: { end: () => void } = { end: () => undefined };
+  const auth = options.auth ?? stubAuth();
+  render(
+    <App
+      auth={auth}
+      device={DEVICE}
+      connect={(_session, onEnded) => {
+        session.end = onEnded;
+        return { records, ai: options.ai ?? notesAiClient(records) };
+      }}
+    />,
+  );
+  return { user: userEvent.setup(), session };
+}
+
+async function openChat(options: { ai?: AiClient; records?: RecordsClient } = {}) {
+  const started = start(options);
+  await started.user.keyboard(`${GOOD_CODE}{Enter}`);
   await screen.findByRole('textbox', { name: 'Message' });
-  return user;
+  return started;
 }
 
 const messageField = () => screen.queryByRole<HTMLInputElement>('textbox', { name: 'Message' });
-const alertText = () => screen.getByRole('alert').textContent;
+const codeField = () => screen.getByRole('textbox', { name: '6-digit code' });
 
-it('signs in and has one chat exchange with the fakes, by keyboard only', async () => {
-  const user = start();
+it('signs in and saves a message as a note, by keyboard only, with no invented answer', async () => {
+  const login = vi.fn(byCode);
+  const records = memoryRecords();
+  const { user } = start({ auth: stubAuth({ login }), records });
 
-  await user.keyboard(`${FAKE_TOTP_CODE}{Enter}`);
+  await user.keyboard(`${GOOD_CODE}{Enter}`);
   const field = await screen.findByRole('textbox', { name: 'Message' });
   expect(document.activeElement).toBe(field);
   await user.keyboard('Buy oat milk{Enter}');
 
-  await screen.findByText(/Invented answer/);
-  expect(screen.getByRole('log', { name: 'Conversation' }).textContent).toContain('Buy oat milk');
+  const log = screen.getByRole('log', { name: 'Conversation' });
+  await within(log).findByText('Saved as a note');
+  expect(log.textContent).toBe('Buy oat milkSaved as a note');
+  expect(records.saved.map((note) => note.fields.body)).toEqual(['Buy oat milk']);
+  const notes = screen.getByRole('complementary', { name: 'Notes' });
+  await within(notes).findByText('Buy oat milk');
   expect(messageField()?.value).toBe('');
+  expect(login).toHaveBeenCalledWith({ code: GOOD_CODE, device: DEVICE });
+  expect(screen.getAllByRole('textbox')).toHaveLength(1);
   expect(localStorage.length + sessionStorage.length + document.cookie.length).toBe(0);
 });
 
-it('stays on sign-in after a wrong code', async () => {
-  const user = start();
+it('lists notes newest first and loads older ones', async () => {
+  const records = memoryRecords();
+  const newest = { items: [noteFor('Newest', 3), noteFor('Middle', 2)], nextCursor: 'page-2' };
+  const oldest = { items: [noteFor('Oldest', 1)], nextCursor: null };
+  const list = vi.fn<RecordsClient['list']>((cursor) =>
+    Promise.resolve(cursor === 'page-2' ? oldest : newest),
+  );
+  const { user } = await openChat({ records: { ...records, list } });
 
-  await user.type(screen.getByRole('textbox', { name: '6-digit code' }), '000000');
+  await user.click(await screen.findByRole('button', { name: 'Show older' }));
+
+  const notes = screen.getByRole('complementary', { name: 'Notes' });
+  await within(notes).findByText('Oldest');
+  const titles = within(notes)
+    .getAllByRole('listitem')
+    .map((item) => item.firstChild?.textContent);
+  expect(titles).toEqual(['Newest', 'Middle', 'Oldest']);
+  expect(screen.queryByRole('button', { name: 'Show older' })).toBeNull();
+});
+
+it('sets up the first device with the QR code, the secret and a code', async () => {
+  const confirm = vi.fn(byCode);
+  const { user } = start({ auth: stubAuth({ confirm }) });
+
+  await user.click(screen.getByRole('button', { name: 'Set up this Hub' }));
+  expect(screen.getByRole('img', { name: 'QR code for your authenticator app' })).toBeTruthy();
+  expect(screen.getByText('ABCD EFGH IJKL MNOP QRST UVWX YZ23 4567')).toBeTruthy();
+  await user.type(codeField(), `${GOOD_CODE}{Enter}`);
+
+  await screen.findByRole('textbox', { name: 'Message' });
+  expect(confirm).toHaveBeenCalledWith({
+    enrolmentId: ENROLMENT.enrolmentId,
+    code: GOOD_CODE,
+    device: DEVICE,
+  });
+});
+
+it('says when the Hub is already set up', async () => {
+  const conflict = () => Promise.reject(new ApiError(problem(409)));
+  const { user } = start({ auth: stubAuth({ enrol: conflict }) });
+
+  await user.click(screen.getByRole('button', { name: 'Set up this Hub' }));
+
+  await screen.findByText('This Hub is already set up. Sign in with your code.');
+});
+
+it('says when the setup has expired', async () => {
+  const expired = () => Promise.reject(new ApiError(problem(404)));
+  const { user } = start({ auth: stubAuth({ confirm: expired }) });
+
+  await user.click(screen.getByRole('button', { name: 'Set up this Hub' }));
+  await user.type(codeField(), `${GOOD_CODE}{Enter}`);
+
+  await screen.findByText('The setup expired. Go back and start again.');
+});
+
+it('stays on sign-in after a wrong code', async () => {
+  const { user } = start();
+
+  await user.type(codeField(), '000000');
   await user.tab();
   expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Sign in' }));
   await user.keyboard('{Enter}');
 
-  expect(alertText()).toBe('Code not accepted.');
+  await screen.findByText('Code not accepted.');
   expect(messageField()).toBeNull();
 });
 
 it.each(['12ab', '1234567'])('does not sign in with %s as the code', async (code) => {
   const login = vi.fn<AuthClient['login']>();
-  const user = start({ ...fakeAuthClient, login });
+  const { user } = start({ auth: stubAuth({ login }) });
 
   await user.keyboard(`${code}{Enter}`);
 
-  expect(alertText()).toBe('Code must be 6 digits');
+  expect(screen.getByText('Code must be 6 digits')).toBeTruthy();
   expect(login).not.toHaveBeenCalled();
 });
 
 it.each([
   [new ApiError(problem(429)), 'Too many tries. Wait a moment and try again.'],
   [new ApiError(problem(500)), 'The Hub had an error. Try again.'],
-  [new TypeError('fetch failed'), 'Cannot reach the Hub. Check the network and try again.'],
+  [new TypeError('Failed to fetch'), 'Cannot reach the Hub. Check the network and try again.'],
 ])('explains a failed sign-in: %s', async (error, text) => {
-  const user = start({ ...fakeAuthClient, login: () => Promise.reject(error) });
+  const { user } = start({ auth: stubAuth({ login: () => Promise.reject(error) }) });
 
-  await user.keyboard(`${FAKE_TOTP_CODE}{Enter}`);
+  await user.keyboard(`${GOOD_CODE}{Enter}`);
 
-  expect(alertText()).toBe(text);
+  await screen.findByText(text);
 });
 
-it('keeps the typed message when sending fails', async () => {
-  const user = await openChat({
-    sendMessage: () => Promise.reject(new ApiError(problem(401))),
+it('keeps the typed message when saving fails', async () => {
+  const { user } = await openChat({
+    ai: { sendMessage: () => Promise.reject(new TypeError('Failed to fetch')) },
   });
 
   await user.keyboard('Call the dentist{Enter}');
 
-  expect(alertText()).toBe('Your session has ended. Reload the page to sign in again.');
+  await screen.findByText('Cannot reach the Hub. Check the network and try again.');
   expect(messageField()?.value).toBe('Call the dentist');
+});
+
+it('goes back to sign-in when the session ends', async () => {
+  const { session } = await openChat();
+
+  session.end();
+
+  await screen.findByText('Your session has ended. Sign in again.');
+  expect(messageField()).toBeNull();
+  expect(screen.queryByRole('complementary', { name: 'Notes' })).toBeNull();
 });
 
 it('asks for a message instead of ignoring an empty one', async () => {
   const sendMessage = vi.fn<AiClient['sendMessage']>();
-  const user = await openChat({ sendMessage });
+  const { user } = await openChat({ ai: { sendMessage } });
 
   await user.keyboard('   {Enter}');
 
-  expect(alertText()).toBe('Type a message');
+  expect(screen.getByText('Type a message')).toBeTruthy();
   expect(sendMessage).not.toHaveBeenCalled();
 });
 
 it('refuses a pasted message over the limit and keeps all of it', async () => {
   const limit = SendMessageRequestSchema.shape.text.maxLength ?? 0;
   const sendMessage = vi.fn<AiClient['sendMessage']>();
-  const user = await openChat({ sendMessage });
+  const { user } = await openChat({ ai: { sendMessage } });
 
   await user.paste('x'.repeat(limit + 1));
   await user.keyboard('{Enter}');
 
-  expect(alertText()).toBe(`Message is longer than ${String(limit)} characters`);
+  expect(screen.getByText(`Message is longer than ${String(limit)} characters`)).toBeTruthy();
   expect(messageField()?.value).toHaveLength(limit + 1);
   expect(sendMessage).not.toHaveBeenCalled();
 });
 
-it('does not send twice while an answer is pending', async () => {
+it('does not save twice while the first save is pending', async () => {
   const sendMessage = vi.fn<AiClient['sendMessage']>(() => new Promise(() => undefined));
-  const user = await openChat({ sendMessage });
+  const { user } = await openChat({ ai: { sendMessage } });
 
   await user.keyboard('Call the dentist{Enter}{Enter}');
 
   expect(sendMessage).toHaveBeenCalledOnce();
-  expect(screen.getByRole('status').textContent).toBe('Waiting for the answer…');
+  expect(screen.getByText('Saving…')).toBeTruthy();
 });
 
 it('does not sign in twice while the first try is pending', async () => {
   const login = vi.fn<AuthClient['login']>(() => new Promise(() => undefined));
-  const user = start({ ...fakeAuthClient, login });
+  const { user } = start({ auth: stubAuth({ login }) });
 
-  await user.keyboard(`${FAKE_TOTP_CODE}{Enter}{Enter}`);
+  await user.keyboard(`${GOOD_CODE}{Enter}{Enter}`);
 
   expect(login).toHaveBeenCalledOnce();
 });
