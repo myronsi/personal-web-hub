@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { Writable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import {
@@ -170,7 +170,9 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
   });
 
   const secrets: string[] = [];
+  const codes: string[] = [];
   let session: SessionResponse;
+  let ownerSecret: string;
 
   it('enrols the first device and signs it in with a code', async () => {
     const replaced = await enrol();
@@ -196,7 +198,8 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
     expect(response.headers['set-cookie']).toEqual([
       `hub_refresh=${session.deviceToken}; HttpOnly; Secure; SameSite=Strict; Path=/v1/auth/refresh; Max-Age=7776000`,
     ]);
-    secrets.push(enrolment.secret, good.code, session.deviceToken, session.accessToken);
+    secrets.push(enrolment.secret, session.deviceToken, session.accessToken);
+    codes.push(good.code);
     expect((await confirm(good)).status).toBe(409);
   });
 
@@ -214,13 +217,31 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
       .post('/v1/auth/totp/confirm')
       .send({ enrolmentId: enrolment.enrolmentId, code: codeFor(enrolment.secret), device });
     expect(response.status).toBe(404);
-    const fresh = await enrol();
-    const confirmed = await http()
-      .post('/v1/auth/totp/confirm')
-      .send({ enrolmentId: fresh.enrolmentId, code: codeFor(fresh.secret), device });
-    expect(confirmed.status).toBe(200);
-    session = SessionResponseSchema.parse(confirmed.body);
-    secrets.push(enrolment.secret, fresh.secret, session.deviceToken, session.accessToken);
+    secrets.push(enrolment.secret);
+  });
+
+  it('lets one of parallel enrolments and confirmations win, and refuses the rest', async () => {
+    const parallel = await Promise.all(Array.from({ length: 4 }, () => enrol()));
+    const pending = await db().query<{ n: number }>(
+      'SELECT count(*)::int AS n FROM totp_enrolments',
+    );
+    expect(pending.rows[0]?.n).toBe(1);
+    const attempts = parallel.map((candidate) => ({ candidate, code: codeFor(candidate.secret) }));
+    const answers = await Promise.all(
+      attempts.map(({ candidate, code }) =>
+        http()
+          .post('/v1/auth/totp/confirm')
+          .send({ enrolmentId: candidate.enrolmentId, code, device }),
+      ),
+    );
+    const statuses = answers.map(({ status }) => status);
+    expect(statuses.filter((status) => status === 200)).toHaveLength(1);
+    expect(statuses.filter((status) => ![200, 404, 409].includes(status))).toEqual([]);
+    const winner = statuses.indexOf(200);
+    session = SessionResponseSchema.parse(answers[winner]?.body);
+    ownerSecret = attempts[winner]?.candidate.secret ?? '';
+    secrets.push(...parallel.map(({ secret }) => secret), session.deviceToken, session.accessToken);
+    codes.push(...attempts.map(({ code }) => code));
   });
 
   it('keeps the TOTP secret encrypted and the device token hashed', async () => {
@@ -234,9 +255,17 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
     for (const secret of secrets) {
       expect(stored).not.toContain(secret);
     }
-    const raw = fromBase32(secrets[5]!);
+    const raw = fromBase32(ownerSecret);
     expect(stored).not.toContain(raw.toString('base64url'));
     expect(stored).not.toContain(raw.toString('hex'));
+    const { rows: hashes } = await db().query<{ token_hash: Buffer }>(
+      'SELECT token_hash FROM devices WHERE id = $1',
+      [session.deviceId],
+    );
+    expect(hashes[0]?.token_hash).toHaveLength(32);
+    expect(hashes[0]?.token_hash).toEqual(
+      createHash('sha256').update(session.deviceToken).digest(),
+    );
   });
 
   it('issues a 10 minute access token for the device, without act', () => {
@@ -317,6 +346,9 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
     expect(log).toContain('request completed');
     for (const secret of secrets) {
       expect(log).not.toContain(secret);
+    }
+    for (const code of codes) {
+      expect(log).not.toMatch(new RegExp(`(?<![0-9A-Za-z])${code}(?![0-9A-Za-z])`));
     }
   });
 });

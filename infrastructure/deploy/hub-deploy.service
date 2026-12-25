@@ -9,6 +9,7 @@ Type=oneshot
 EnvironmentFile=/etc/personal-web-hub/hub.env
 StateDirectory=personal-web-hub
 StateDirectoryMode=0700
+Environment=HOME=%S/personal-web-hub TUF_ROOT=%S/personal-web-hub/sigstore
 ExecStart=/usr/local/sbin/hub-deploy
 TimeoutStartSec=15min
 NoNewPrivileges=yes

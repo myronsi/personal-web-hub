@@ -100,15 +100,15 @@ an Ed25519 pair.
   `propagationHeaders()` for outgoing calls.
 - `ServiceClient({ target, baseUrl, issuer, fetch?, timeoutMs?, retries?, retryBaseMs? })` —
   internal calls over the Docker network: `request<T>(method, path, { body?, scopes?,
-actingUserId?, signal?, idempotencyKey? })` and `get`, `post`, `put`, `delete` add a fresh
+actingUserId?, signal?, idempotent? })` and `get`, `post`, `put`, `delete` add a fresh
   service token (audience = `target`), `x-request-id` and `traceparent`, parse JSON and turn
   problem responses into `ServiceCallError`. The path must stay on `baseUrl`: `//host/…`, a
   backslash or another origin throws before any token is made, and redirects are refused.
   Default timeout 10 s for the whole call including retries.
-- Retries: GET, HEAD, OPTIONS, PUT and DELETE, and any request with `idempotencyKey` (sent as
-  `Idempotency-Key`), are retried `retries` times (default 2) after a network error or 502,
-  503, 504, with backoff 100 ms, 200 ms … ±50 % jitter. A POST without a key, a 4xx and a 500
-  are never retried.
+- Retries: GET, HEAD, OPTIONS, PUT and DELETE, and any request with `idempotent: true` (a POST
+  whose body carries the id of what it creates), are retried `retries` times (default 2) after a
+  network error or 502, 503, 504, with backoff 100 ms, 200 ms … ±50 % jitter. Any other POST, a
+  4xx and a 500 are never retried.
 - `GET /healthz` answers a `HealthReport` from `@hub/contracts`: `status` `ok`, `degraded` or
   `fail`, `service`, `version`, `checkedAt`, per-check results, and the counts `outbox`
   (`pending`, `oldestPendingAgeSeconds`) and `queue` (`queued`, `oldestQueuedAgeSeconds`). HTTP

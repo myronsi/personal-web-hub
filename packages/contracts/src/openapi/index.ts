@@ -152,7 +152,7 @@ export const API_ROUTE_CONFIGS: readonly RouteConfig[] = [
     ...records.RECORDS_ROUTES.create,
     security: USER_OR_SERVICE,
     request: body(records.CreateNoteRequestSchema),
-    responses: { 201: note, ...problemResponses(400, 401, 403, 500) },
+    responses: { 200: note, 201: note, ...problemResponses(400, 401, 403, 409, 500) },
   },
   {
     ...records.RECORDS_ROUTES.list,
