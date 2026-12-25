@@ -25,6 +25,12 @@ export interface Enrolment {
 export const hashDeviceToken = (token: string): Buffer =>
   createHash('sha256').update(token).digest();
 
+const LOCKS = { enrolment: 1 } as const;
+
+async function takeLock(tx: Queryable, lock: keyof typeof LOCKS): Promise<void> {
+  await tx.query("SELECT pg_advisory_xact_lock(hashtext('auth'), $1)", [LOCKS[lock]]);
+}
+
 async function ensureNoOwner(db: Queryable): Promise<void> {
   const { rows } = await db.query('SELECT 1 FROM users LIMIT 1');
   if (rows.length > 0) {
@@ -49,6 +55,7 @@ export class AuthStore {
 
   startEnrolment(): Promise<Enrolment> {
     return this.db.transaction(async (tx) => {
+      await takeLock(tx, 'enrolment');
       await ensureNoOwner(tx);
       const enrolment = {
         id: newUuidV7(),
@@ -70,9 +77,10 @@ export class AuthStore {
 
   confirmEnrolment(enrolmentId: string, code: string, device: Device): Promise<NewSession> {
     return this.db.transaction(async (tx) => {
+      await takeLock(tx, 'enrolment');
       await ensureNoOwner(tx);
       const { rows } = await tx.query<{ sealed_secret: string }>(
-        'SELECT sealed_secret FROM totp_enrolments WHERE id = $1 AND expires_at > now() FOR UPDATE',
+        'SELECT sealed_secret FROM totp_enrolments WHERE id = $1 AND expires_at > now()',
         [enrolmentId],
       );
       const sealed = rows[0]?.sealed_secret;
