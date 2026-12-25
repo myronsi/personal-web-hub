@@ -37,7 +37,7 @@ export const ServiceTokenClaimsSchema = z.strictObject({
       'Invalid scope',
     )
     .optional(),
-  act: z.object({ sub: z.string().min(1).max(128) }).optional(),
+  act: z.strictObject({ sub: z.string().min(1).max(128) }).optional(),
   iat: numericDate,
   exp: numericDate,
   jti: z.string().min(1).max(64),
