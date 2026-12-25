@@ -51,6 +51,8 @@ grep -q 'memory limits: 5036.0 MiB of 6144 MiB' "$work/out" || {
 expect_pass "a Tailscale address is accepted" HUB_BIND_ADDRESS=100.64.0.1
 expect_pass "a Tailscale IPv6 address is accepted" HUB_BIND_ADDRESS=fd7a:115c:a1e0::1
 expect_fail "a public address is refused" "traefik publishes 8080 on 192.0.2.10" HUB_BIND_ADDRESS=192.0.2.10
+expect_fail "just above the Tailscale range" "traefik publishes 8080 on 100.128.0.1" HUB_BIND_ADDRESS=100.128.0.1
+expect_fail "just below the Tailscale range" "traefik publishes 8080 on 100.63.255.255" HUB_BIND_ADDRESS=100.63.255.255
 expect_fail "a host name is refused" "no compose configuration to check" HUB_BIND_ADDRESS=localhost
 expect_fail "a bare 0 is refused" "no compose configuration to check" HUB_BIND_ADDRESS=0
 expect_pass "memory sum just under 6 GiB" LLM_MEMORY_LIMIT=4607m
