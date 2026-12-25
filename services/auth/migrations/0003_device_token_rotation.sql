@@ -1,1 +1,4 @@
-ALTER TABLE devices ADD COLUMN previous_token_hash bytea UNIQUE;
+CREATE TABLE replaced_device_tokens (
+  token_hash bytea PRIMARY KEY,
+  device_id uuid NOT NULL REFERENCES devices (id)
+);

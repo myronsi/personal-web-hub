@@ -422,6 +422,14 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
     const back = await refresh({ deviceToken: second.deviceToken });
     expect(back.status).toBe(200);
     second = SessionResponseSchema.parse(back.body);
+    await db().query(
+      "UPDATE devices SET last_used_at = last_used_at - interval '2 days' WHERE id = $1",
+      [second.deviceId],
+    );
+    const later = await refresh({ deviceToken: second.deviceToken });
+    expect(later.status).toBe(200);
+    secrets.push(second.deviceToken, second.accessToken);
+    second = SessionResponseSchema.parse(later.body);
     secrets.push(second.deviceToken, second.accessToken);
     expect((await audit()).slice(-8)).toEqual([
       ...Array<string>(7).fill('auth.login.failed invalid_token'),
@@ -429,12 +437,26 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
     ]);
   });
 
-  it('revokes the device when a replaced device token comes back', async () => {
-    const replaced = second.deviceToken;
-    const next = SessionResponseSchema.parse((await refresh({ deviceToken: replaced })).body);
-    secrets.push(next.deviceToken, next.accessToken);
-    expect((await refresh({ deviceToken: replaced })).status).toBe(401);
-    expect((await refresh({ deviceToken: next.deviceToken })).status).toBe(401);
+  const revokedAt = async (deviceId: string) =>
+    (
+      await db().query<{ revoked_at: Date | null }>(
+        'SELECT revoked_at FROM devices WHERE id = $1',
+        [deviceId],
+      )
+    ).rows[0]?.revoked_at;
+
+  it('revokes the device when any replaced device token comes back', async () => {
+    const stolen = second.deviceToken;
+    const thief = SessionResponseSchema.parse((await refresh({ deviceToken: stolen })).body);
+    const thiefAgain = SessionResponseSchema.parse(
+      (await refresh({ deviceToken: thief.deviceToken })).body,
+    );
+    secrets.push(thief.deviceToken, thief.accessToken, thiefAgain.deviceToken);
+    secrets.push(thiefAgain.accessToken);
+    expect(await revokedAt(second.deviceId)).toBeNull();
+    expect((await refresh({ deviceToken: stolen })).status).toBe(401);
+    expect(await revokedAt(second.deviceId)).toBeInstanceOf(Date);
+    expect((await refresh({ deviceToken: thiefAgain.deviceToken })).status).toBe(401);
     expect((await audit()).slice(-3)).toEqual([
       'auth.device.revoked security',
       'auth.login.failed revoked',
@@ -444,6 +466,21 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
     expect(first.status).toBe(200);
     session = SessionResponseSchema.parse(first.body);
     secrets.push(session.deviceToken, session.accessToken);
+  });
+
+  it('lets one of parallel refreshes with one token win, and revokes the device', async () => {
+    const shared = session.deviceToken;
+    const answers = await Promise.all(
+      Array.from({ length: 4 }, () => refresh({ deviceToken: shared })),
+    );
+    expect(answers.map(({ status }) => status).sort()).toEqual([200, 401, 401, 401]);
+    session = SessionResponseSchema.parse(answers.find(({ status }) => status === 200)?.body);
+    secrets.push(session.deviceToken, session.accessToken);
+    expect(await revokedAt(session.deviceId)).toBeInstanceOf(Date);
+    expect((await audit()).slice(-4)).toEqual([
+      'auth.device.revoked security',
+      ...Array<string>(3).fill('auth.login.failed revoked'),
+    ]);
   });
 
   it('locks sign-in for 15 minutes after five wrong codes, even for the right code', async () => {
@@ -479,6 +516,7 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
       'totp_enrolments',
       'totp_credentials',
       'devices',
+      'replaced_device_tokens',
       'audit_log',
       'outbox',
     ];

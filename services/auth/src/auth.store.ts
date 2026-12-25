@@ -178,7 +178,12 @@ export class AuthStore {
       }>(
         `SELECT id, user_id, token_hash = $1 AS current, revoked_at IS NOT NULL AS revoked,
                 last_used_at < now() - make_interval(days => $2) AS idle
-           FROM devices WHERE token_hash = $1 OR previous_token_hash = $1 FOR UPDATE`,
+           FROM devices
+          WHERE id = (SELECT id FROM devices WHERE token_hash = $1
+                      UNION ALL
+                      SELECT device_id FROM replaced_device_tokens WHERE token_hash = $1
+                      LIMIT 1)
+            FOR UPDATE`,
         [deviceToken === undefined ? null : hashDeviceToken(deviceToken), DEVICE_IDLE_DAYS],
       );
       const found = rows[0];
@@ -196,10 +201,14 @@ export class AuthStore {
       }
       const next = newDeviceToken();
       await tx.query(
-        `UPDATE devices SET previous_token_hash = token_hash, token_hash = $1, last_used_at = now()
-          WHERE id = $2`,
-        [hashDeviceToken(next), found.id],
+        `INSERT INTO replaced_device_tokens (token_hash, device_id)
+         SELECT token_hash, id FROM devices WHERE id = $1`,
+        [found.id],
       );
+      await tx.query('UPDATE devices SET token_hash = $1, last_used_at = now() WHERE id = $2', [
+        hashDeviceToken(next),
+        found.id,
+      ]);
       return { ...owner, deviceToken: next };
     });
   }
