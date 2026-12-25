@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { ConfigError, generateServiceKeyPair, loadServiceConfig } from '../src/index.js';
+import {
+  ConfigError,
+  generateServiceKeyPair,
+  loadMigrationConfig,
+  loadServiceConfig,
+} from '../src/index.js';
 
 async function env(overrides: Record<string, string | undefined> = {}) {
   const own = await generateServiceKeyPair();
@@ -13,6 +18,22 @@ async function env(overrides: Record<string, string | undefined> = {}) {
     ...overrides,
   };
 }
+
+describe('loadMigrationConfig', () => {
+  const url = 'postgres://own_records:synthetic@postgres:5432/hub';
+
+  it('needs only the service name and the owner connection', () => {
+    expect(loadMigrationConfig({ SERVICE_NAME: 'records', DATABASE_URL: url })).toEqual({
+      service: 'records',
+      logLevel: 'info',
+      database: { url, schema: 'records' },
+    });
+  });
+
+  it('refuses to run without a connection', () => {
+    expect(() => loadMigrationConfig({ SERVICE_NAME: 'records' })).toThrow(ConfigError);
+  });
+});
 
 describe('loadServiceConfig', () => {
   it('reads a valid environment with defaults', async () => {

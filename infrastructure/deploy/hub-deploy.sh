@@ -74,6 +74,13 @@ failed_health() {
     grep -Eq '^(restarting|dead) |^exited [1-9]|unhealthy$'
 }
 
+stop_migrations() {
+  local services=()
+  mapfile -t services < <(compose "$1" config --services | grep -- '-migrate$')
+  [ "${#services[@]}" -eq 0 ] || compose "$1" stop "${services[@]}" >/dev/null 2>&1 ||
+    echo "the migration step of $1 could not be stopped"
+}
+
 remove_old() {
   local keep="$1" dir image repository
   for dir in "$state"/releases/*; do
@@ -166,6 +173,7 @@ if start "$sha"; then
   exit 0
 fi
 
+stop_migrations "$sha"
 outcome="did not start (not a failed health check, not marked failed)"
 if failed_health "$sha"; then
   echo "$sha" >>"$state/failed"

@@ -19,6 +19,9 @@ await runService(AppModule.register({ config }), {
 
 - `loadServiceConfig()` validates the environment (`serviceEnvSchema`); error messages name
   the variables but never print their values.
+- `loadMigrationConfig()` reads only `SERVICE_NAME`, `DATABASE_URL`, `DATABASE_SCHEMA`,
+  `LOG_LEVEL` and `DATABASE_CONNECT_TIMEOUT_MS`, for a migration step that runs apart from the
+  service with `migrate(config, dir)`.
 - `runService` is the container entry point: it applies the service-kit migrations and then
   the service's own (in its schema only), creates the Nest app with JSON logs, calls
   `configureApp` and listens. `configureApp(app)` applies the Express settings every service
@@ -164,7 +167,7 @@ failed`, without host or stack. `/healthz` logs one line when it starts failing 
   several replicas start together), records them with SHA-256 in `schema_migrations` and fails
   if an applied file changed. `serviceKitMigrations` creates `outbox` and `processed_events`.
 - `findSchemaViolations(sql, schema)` is a static safety net against `search_path`, schema
-  DDL, roles, extensions, grants and other schemas; the real boundary is the database role.
+  DDL, roles, extensions, grants, transaction control and other schemas; the real boundary is the database role.
 - Statements that cannot run in a transaction (`CREATE INDEX CONCURRENTLY`) are not supported.
 
 ## Events (ADR 006, 032)

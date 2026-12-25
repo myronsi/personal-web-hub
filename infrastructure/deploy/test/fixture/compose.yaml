@@ -1,5 +1,14 @@
 services:
+  app-migrate:
+    image: ${HUB_TEST_REGISTRY:-}/hub-test:${HUB_IMAGE_TAG:-dev}
+    command:
+      ['sh', '-c', 'if [ -f /stuck-migration ]; then sleep 600; fi; test ! -f /broken-migration']
+    mem_limit: 32m
+    networks: [edge]
   app:
+    depends_on:
+      app-migrate:
+        condition: service_completed_successfully
     image: ${HUB_TEST_REGISTRY:-}/hub-test:${HUB_IMAGE_TAG:-dev}
     build: .
     command: ['sleep', '3600']

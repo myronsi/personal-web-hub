@@ -9,8 +9,12 @@
   - creates role `hub_bus` that owns schema `pgboss` (the pg-boss queues shared by services;
     jobs only, no domain data), connection limit 60 (4 per service instance, ADR 032);
   - for each service in `HUB_SERVICES` (default `auth ai records notifications`) creates role
-    `svc_<service>` that owns schema `<service>` (migrations create tables there) and may use
-    `extensions`, nothing else; connection limit 20, `search_path = <service>, extensions`.
+    `svc_<service>` for schema `<service>` that may use `extensions`; connection limit 20,
+    `search_path = <service>, extensions`;
+  - for a service in `HUB_OWNER_SERVICES` (default none) the schema belongs to `own_<service>`
+    (password `<SERVICE>_OWNER_DB_PASSWORD`, connection limit 3), and `svc_<service>` may only
+    select, insert, update and delete rows of the tables the owner creates, with no access to
+    `schema_migrations`. Without it, `svc_<service>` owns the schema (ADR 033).
 - Passwords come from the root `.env` (`*_DB_PASSWORD`, `HUB_BUS_DB_PASSWORD`); the script
   refuses to run when one is empty. Nothing in the script is a secret.
 - No port is published: services reach Postgres as `postgres:5432` on the internal network.

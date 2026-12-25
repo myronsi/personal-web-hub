@@ -7,6 +7,11 @@ settings (`check-compose.py`), pulls the images CI pushed and checks with `cosig
 was signed by the job `images` of `ci.yml` on `main` for exactly this commit. Only then it starts
 the pulled digests and waits for the health checks. If they fail, it starts the last good commit again and never tries the failed one again.
 
+`HUB_HEALTH_TIMEOUT` (default 180 s) covers one-shot migration containers (`*-migrate`) and
+health checks together, and one statement may take 30 s. A migration that fails or takes longer
+is a failed deploy: the commit goes to `failed`, a still running `*-migrate` container is
+stopped, its transaction is rolled back, and the previous commit starts again.
+
 Rollback does not undo database migrations; the rule that keeps this safe is in ADR 040.
 
 ## Install (the CEO, as root)
@@ -64,8 +69,8 @@ pull is refused (`../README.md`, "Checking that a new image is public"). Until t
 - State in `/var/lib/personal-web-hub` (root, `0700`): `current` holds the running commit,
   `failed` the commits never to try again, `releases/<sha>` the running commit's Compose files,
   `sigstore/` cosign's trust cache.
-- Only failed health checks (a container `unhealthy`, crashed or restarting) mark a commit
-  failed. Anything else is retried at the next run: a broken unpack, a refused signature, a
+- Only failed health checks (a container `unhealthy`, crashed or restarting, a migration stopped
+  at the timeout included) mark a commit failed. Anything else is retried at the next run: a broken unpack, a refused signature, a
   server setting that breaks a limit (fix `hub.env`), and a busy port or Docker going away
   during `up`, logged as `rollback: <sha> did not start (…, not marked failed), …`.
 - `security refusal: the tarball of <sha> holds an unsafe entry (…)` is not a disk failure: the
