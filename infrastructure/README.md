@@ -34,6 +34,7 @@ where a model is in place.
 | `POSTGRES_PASSWORD`                | postgres | Password of the admin role `hub_admin`; services never use it.                                                                                                                    |
 | `HUB_BUS_DB_PASSWORD`              | postgres | Role `hub_bus`, owner of the shared pg-boss schema.                                                                                                                               |
 | `<SERVICE>_DB_PASSWORD`            | postgres | Role `svc_<service>` for `auth`, `ai`, `records`, `notifications`.                                                                                                                |
+| `<SERVICE>_OWNER_DB_PASSWORD`      | postgres | Role `own_<service>`, owner of the schema, for each service in `HUB_OWNER_SERVICES` (`auth`).                                                                                     |
 | `LLAMA_CPP_IMAGE`                  | llm      | llama.cpp server image; default: build `server-b13681` pinned by digest (`llm/README.md`).                                                                                        |
 | `LLM_MODELS_DIR`, `LLM_MODEL_FILE` | llm      | Directory with GGUF weights (default `infrastructure/llm/models/`) and the file name.                                                                                             |
 | `LLM_CONTEXT_SIZE`, `LLM_THREADS`  | llm      | Defaults `4096` and `3`.                                                                                                                                                          |
@@ -143,11 +144,15 @@ these settings:
 Route prefixes of every service are in `SERVICE_ROUTE_PREFIXES` (`@hub/contracts`). Notes per
 service:
 
-- **auth** needs two routers: `auth-public` for `PathPrefix(/v1/auth/login) ||
-PathPrefix(/v1/auth/pair) || Path(/v1/auth/refresh)` with `hub-public@file` (refresh works
-  with the cookie when the access token has expired), and `auth` for `PathPrefix(/v1/auth) &&
-!Path(/v1/auth/verify)` with `hub-secure@file`. `/v1/auth/verify` is called by Traefik over
-  `edge` and is never routed from outside. Lane 2 confirms the list of public auth paths.
+- **auth** has one router, `auth-public`, for exactly `/v1/auth/totp/enrol`,
+  `/v1/auth/totp/confirm`, `/v1/auth/login` and `/v1/auth/refresh` with `hub-public@file`:
+  all four work without an access token (refresh with the cookie when the access token has
+  expired), and `hub-auth-rate-limit` slows down code guessing. Any other `/v1/auth` path
+  answers 404 at Traefik. `/v1/auth/verify` is called by Traefik over `edge` and is never
+  routed from outside. A route that needs a token gets a second router with `hub-secure@file`.
+  The one-shot step `auth-migrate` (same image, `node dist/migrate.js`, network `backend`
+  only) runs the migrations as `own_auth` with `AUTH_OWNER_DATABASE_URL`, and `auth` starts
+  only after it exited 0 (`service_completed_successfully`).
 - **ai** gets `mem_limit: 384m`, `LLM_BASE_URL: http://llm:8080`, `OPENAI_API_KEY` and
   `ANTHROPIC_API_KEY` (empty means local models only), and the `egress` network. The SSE path
   of the chat (Lane 3 names it) gets its own router with `hub-secure-stream@file`.
@@ -157,17 +162,19 @@ PathPrefix(/v1/auth/pair) || Path(/v1/auth/refresh)` with `hub-public@file` (ref
 
 Variables the service blocks add to `.env` (and to `.env.example`, empty):
 
-| Variable                              | Meaning                                                                                                      |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `BUS_DATABASE_URL`                    | Connection string of the role `hub_bus`, shared by all services (see the settings above).                    |
-| `<SERVICE>_DATABASE_URL`              | Connection string of the role `svc_<service>`.                                                               |
-| `<SERVICE>_JWT_PRIVATE_JWK`           | The service's Ed25519 private key, one line of JSON, from `pnpm --filter @hub/service-kit keygen <service>`. |
-| `HUB_TRUSTED_JWKS`                    | Public keys of all services: `{"auth":{…},"ai":{…},"records":{…},"notifications":{…}}`.                      |
-| `LOG_LEVEL`                           | Default `info`.                                                                                              |
-| `DATABASE_CONNECT_TIMEOUT_MS`         | How long a service waits for a database connection; default `3000`.                                          |
-| `DATABASE_QUERY_TIMEOUT_MS`           | How long a service waits for one query; default `5000`.                                                      |
-| `HUB_VERSION`                         | Reported by `/healthz` as `SERVICE_VERSION`; default `dev`.                                                  |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | ai only.                                                                                                     |
+| Variable                              | Meaning                                                                                                          |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `BUS_DATABASE_URL`                    | Connection string of the role `hub_bus`, shared by all services (see the settings above).                        |
+| `<SERVICE>_DATABASE_URL`              | Connection string of the role `svc_<service>`.                                                                   |
+| `<SERVICE>_OWNER_DATABASE_URL`        | Connection string of the role `own_<service>`, password `<SERVICE>_OWNER_DB_PASSWORD`; the `-migrate` step only. |
+| `AUTH_TOTP_KEY`                       | auth only: 32 random bytes as base64url without padding, the key that encrypts TOTP secrets.                     |
+| `<SERVICE>_JWT_PRIVATE_JWK`           | The service's Ed25519 private key, one line of JSON, from `pnpm --filter @hub/service-kit keygen <service>`.     |
+| `HUB_TRUSTED_JWKS`                    | Public keys of all services: `{"auth":{…},"ai":{…},"records":{…},"notifications":{…}}`.                          |
+| `LOG_LEVEL`                           | Default `info`.                                                                                                  |
+| `DATABASE_CONNECT_TIMEOUT_MS`         | How long a service waits for a database connection; default `3000`.                                              |
+| `DATABASE_QUERY_TIMEOUT_MS`           | How long a service waits for one query; default `5000`.                                                          |
+| `HUB_VERSION`                         | Reported by `/healthz` as `SERVICE_VERSION`; default `dev`.                                                      |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` | ai only.                                                                                                         |
 
 The network `egress` is declared as `egress: {}` (not internal) when the first service that
 needs it is added.
