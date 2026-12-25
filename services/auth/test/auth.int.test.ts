@@ -169,28 +169,26 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
     secrets.push(enrolment.secret);
   });
 
-  it('lets one of parallel enrolments and confirmations win, and refuses the rest', async () => {
+  it('keeps one of parallel enrolments, and one of parallel confirmations of it wins', async () => {
     const parallel = await Promise.all(Array.from({ length: 4 }, () => enrol()));
-    const pending = await db().query<{ n: number }>(
-      'SELECT count(*)::int AS n FROM totp_enrolments',
-    );
-    expect(pending.rows[0]?.n).toBe(1);
-    const attempts = parallel.map((candidate) => ({ candidate, code: codeFor(candidate.secret) }));
+    const { rows: pending } = await db().query<{ id: string }>('SELECT id FROM totp_enrolments');
+    expect(pending).toHaveLength(1);
+    const kept = parallel.find(({ enrolmentId }) => enrolmentId === pending[0]?.id);
+    expect(kept).toBeDefined();
+    const enrolmentId = kept?.enrolmentId ?? '';
+    const code = codeFor(kept?.secret ?? '');
     const answers = await Promise.all(
-      attempts.map(({ candidate, code }) =>
-        http()
-          .post('/v1/auth/totp/confirm')
-          .send({ enrolmentId: candidate.enrolmentId, code, device }),
+      Array.from({ length: 4 }, () =>
+        http().post('/v1/auth/totp/confirm').send({ enrolmentId, code, device }),
       ),
     );
-    const statuses = answers.map(({ status }) => status);
-    expect(statuses.filter((status) => status === 200)).toHaveLength(1);
-    expect(statuses.filter((status) => ![200, 404, 409].includes(status))).toEqual([]);
-    const winner = statuses.indexOf(200);
-    session = SessionResponseSchema.parse(answers[winner]?.body);
-    ownerSecret = attempts[winner]?.candidate.secret ?? '';
+    const statuses = answers.map(({ status }) => status).sort();
+    expect(statuses).toEqual([200, 409, 409, 409]);
+    const winner = answers.find(({ status }) => status === 200);
+    session = SessionResponseSchema.parse(winner?.body);
+    ownerSecret = kept?.secret ?? '';
     secrets.push(...parallel.map(({ secret }) => secret), session.deviceToken, session.accessToken);
-    codes.push(...attempts.map(({ code }) => code));
+    codes.push(code);
   });
 
   it('keeps the TOTP secret encrypted and the device token hashed', async () => {
