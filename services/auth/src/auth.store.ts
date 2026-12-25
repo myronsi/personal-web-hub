@@ -1,14 +1,36 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { newUuidV7 } from '@hub/contracts';
+import { newUuidV7, PROBLEM_TYPES, type EventDataInput } from '@hub/contracts';
 import type { Device } from '@hub/contracts/api/auth';
 import { decryptText, encryptText } from '@hub/crypto';
-import { DATABASE, ProblemError, type Database, type Queryable } from '@hub/service-kit';
+import {
+  DATABASE,
+  Outbox,
+  OutboxRelay,
+  ProblemError,
+  type Database,
+  type Queryable,
+} from '@hub/service-kit';
 import { Inject, Injectable } from '@nestjs/common';
 import { matchTotp, newTotpSecret } from './totp.js';
 
 export const TOTP_KEY = Symbol('auth:totp-key');
 export const ENROLMENT_TTL_SECONDS = 600;
+export const LOCK_AFTER_WRONG_CODES = 5;
+export const LOCK_WINDOW_SECONDS = 900;
 const DEVICE_TOKEN_BYTES = 32;
+const CODE_ATTEMPTS = 'auth:code-attempts';
+
+type AuditedType = 'auth.login.succeeded' | 'auth.login.failed' | 'auth.device.registered';
+type Failure = EventDataInput<'auth.login.failed'>;
+
+export class SignInLocked extends ProblemError {
+  constructor(readonly retryAfterSeconds: number) {
+    super(429, {
+      type: PROBLEM_TYPES.rateLimited,
+      detail: 'Too many wrong codes; sign-in is locked for a while',
+    });
+  }
+}
 
 export interface NewSession {
   userId: string;
@@ -25,6 +47,12 @@ export interface Enrolment {
 export const hashDeviceToken = (token: string): Buffer =>
   createHash('sha256').update(token).digest();
 
+const newDeviceToken = (): string => randomBytes(DEVICE_TOKEN_BYTES).toString('base64url');
+
+async function oneCodeAttemptAtATime(tx: Queryable): Promise<void> {
+  await tx.query('SELECT pg_advisory_xact_lock(hashtext($1))', [CODE_ATTEMPTS]);
+}
+
 async function ensureNoOwner(db: Queryable): Promise<void> {
   const { rows } = await db.query('SELECT 1 FROM users LIMIT 1');
   if (rows.length > 0) {
@@ -37,6 +65,8 @@ export class AuthStore {
   constructor(
     @Inject(DATABASE) private readonly db: Database,
     @Inject(TOTP_KEY) private readonly key: Uint8Array,
+    @Inject(Outbox) private readonly outbox: Outbox,
+    @Inject(OutboxRelay) private readonly relay: OutboxRelay,
   ) {}
 
   private seal(secret: Buffer, owner: string): string {
@@ -69,10 +99,15 @@ export class AuthStore {
   }
 
   confirmEnrolment(enrolmentId: string, code: string, device: Device): Promise<NewSession> {
-    return this.db.transaction(async (tx) => {
+    return this.committed(async (tx) => {
+      await oneCodeAttemptAtATime(tx);
+      const locked = await this.lockedFor(tx, undefined);
+      if (locked) {
+        return locked;
+      }
       await ensureNoOwner(tx);
       const { rows } = await tx.query<{ sealed_secret: string }>(
-        'SELECT sealed_secret FROM totp_enrolments WHERE id = $1 AND expires_at > now() FOR UPDATE',
+        'SELECT sealed_secret FROM totp_enrolments WHERE id = $1 AND expires_at > now()',
         [enrolmentId],
       );
       const sealed = rows[0]?.sealed_secret;
@@ -82,7 +117,7 @@ export class AuthStore {
       const secret = this.unseal(sealed, `enrolment:${enrolmentId}`);
       const step = matchTotp(secret, code, Date.now() / 1000, 0);
       if (step === undefined) {
-        throw ProblemError.unauthenticated('The code is not valid');
+        return this.refuse(tx, { method: 'totp', reason: 'invalid_code' });
       }
       const userId = newUuidV7();
       await tx.query('INSERT INTO users (id) VALUES ($1)', [userId]);
@@ -91,17 +126,101 @@ export class AuthStore {
         [userId, this.seal(secret, `user:${userId}`), step],
       );
       await tx.query('DELETE FROM totp_enrolments');
-      return this.addDevice(tx, userId, device);
+      return this.signIn(tx, userId, device);
     });
   }
 
-  private async addDevice(tx: Queryable, userId: string, device: Device): Promise<NewSession> {
+  login(code: string, device: Device): Promise<NewSession> {
+    return this.committed(async (tx) => {
+      await oneCodeAttemptAtATime(tx);
+      const { rows } = await tx.query<{
+        user_id: string;
+        sealed_secret: string;
+        last_step: string;
+      }>('SELECT user_id, sealed_secret, last_step FROM totp_credentials');
+      const owner = rows[0];
+      const locked = await this.lockedFor(tx, owner?.user_id);
+      if (locked) {
+        return locked;
+      }
+      const step =
+        owner &&
+        matchTotp(
+          this.unseal(owner.sealed_secret, `user:${owner.user_id}`),
+          code,
+          Date.now() / 1000,
+          Number(owner.last_step),
+        );
+      if (!owner || step === undefined) {
+        return this.refuse(tx, { userId: owner?.user_id, method: 'totp', reason: 'invalid_code' });
+      }
+      await tx.query('UPDATE totp_credentials SET last_step = $1 WHERE user_id = $2', [
+        step,
+        owner.user_id,
+      ]);
+      return this.signIn(tx, owner.user_id, device);
+    });
+  }
+
+  private async committed<T>(work: (tx: Queryable) => Promise<T | ProblemError>): Promise<T> {
+    const result = await this.db.transaction(work);
+    this.relay.wake();
+    if (result instanceof ProblemError) {
+      throw result;
+    }
+    return result;
+  }
+
+  private async lockedFor(
+    tx: Queryable,
+    userId: string | undefined,
+  ): Promise<SignInLocked | undefined> {
+    const { rows } = await tx.query<{ retry_after: number }>(
+      `SELECT greatest(1, $2 + ceil(extract(epoch FROM at - now())))::int AS retry_after
+         FROM audit_log
+        WHERE type = 'auth.login.failed' AND data ->> 'reason' = 'invalid_code'
+          AND at > now() - make_interval(secs => $2)
+        ORDER BY at DESC, id DESC OFFSET $1 LIMIT 1`,
+      [LOCK_AFTER_WRONG_CODES - 1, LOCK_WINDOW_SECONDS],
+    );
+    const retryAfter = rows[0]?.retry_after;
+    if (retryAfter === undefined) {
+      return undefined;
+    }
+    await this.record(tx, 'auth.login.failed', { userId, method: 'totp', reason: 'locked' });
+    return new SignInLocked(retryAfter);
+  }
+
+  private async refuse(tx: Queryable, failure: Failure): Promise<ProblemError> {
+    await this.record(tx, 'auth.login.failed', failure);
+    return ProblemError.unauthenticated('The code is not valid');
+  }
+
+  private async signIn(tx: Queryable, userId: string, device: Device): Promise<NewSession> {
     const deviceId = newUuidV7();
-    const deviceToken = randomBytes(DEVICE_TOKEN_BYTES).toString('base64url');
+    const deviceToken = newDeviceToken();
     await tx.query(
       'INSERT INTO devices (id, user_id, name, platform, token_hash) VALUES ($1, $2, $3, $4, $5)',
       [deviceId, userId, device.name, device.platform, hashDeviceToken(deviceToken)],
     );
+    await this.record(tx, 'auth.device.registered', {
+      userId,
+      deviceId,
+      platform: device.platform,
+    });
+    await this.record(tx, 'auth.login.succeeded', { userId, deviceId, method: 'totp' });
     return { userId, deviceId, deviceToken };
+  }
+
+  private async record<TType extends AuditedType>(
+    tx: Queryable,
+    type: TType,
+    data: EventDataInput<TType>,
+  ): Promise<void> {
+    await this.outbox.enqueue(tx, type, data);
+    await tx.query('INSERT INTO audit_log (type, data) VALUES ($1, $2)', [
+      type,
+      JSON.stringify(data),
+    ]);
   }
 }
