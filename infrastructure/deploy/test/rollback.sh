@@ -20,7 +20,8 @@ crash_exited=$(printf '4%.0s' {1..40})
 quits=$(printf '5%.0s' {1..40})
 broken_step=$(printf '6%.0s' {1..40})
 slow=$(printf '7%.0s' {1..40})
-broken=("$crash_restarting" "$crash_exited" "$quits" "$broken_step")
+crash_late=$(printf '8%.0s' {1..40})
+broken=("$crash_restarting" "$crash_exited" "$quits" "$broken_step" "$crash_late")
 identity_main="https://github.com/$repo/.github/workflows/ci.yml@refs/heads/main"
 
 if [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ]; then
@@ -113,6 +114,7 @@ release() {
   case "${2:-}" in
     crash) sed -i "s/'sleep 3600'/'exit 1'/" "$src/infrastructure/compose.yaml" ;;
     crash-loop) sed -i -e "s/'sleep 3600'/'exit 1'/" -e '/healthcheck:/d' -e "/test: \['CMD', 'test'/d" -e '/interval: 1s/d' -e '/retries: 3/d' "$src/infrastructure/compose.yaml" ;;
+    crash-late) sed -i -e "s/'sleep 3600'/'sleep 2; exit 1'/" -e '/healthcheck:/d' -e "/test: \['CMD', 'test'/d" -e '/interval: 1s/d' -e '/retries: 3/d' "$src/infrastructure/compose.yaml" ;;
     quits) sed -i "s/'sleep 3600'/'exit 0'/" "$src/infrastructure/compose.yaml" ;;
     broken-step) sed -i "s/command: \['sh', '-c', 'exit 0'\]/command: ['sh', '-c', 'exit 1']/" "$src/infrastructure/compose.yaml" ;;
     slow) sed -i 's/interval: 1s/interval: 1h/' "$src/infrastructure/compose.yaml" ;;
@@ -129,6 +131,7 @@ green() {
 for sha in "$good" "$bad" "$missing" "$other_branch" "$unsigned" "$next"; do release "$sha"; done
 release "$escaping" escaping
 release "$crash_restarting" crash-loop
+release "$crash_late" crash-late
 release "$crash_exited" crash
 release "$quits" quits
 release "$broken_step" broken-step
@@ -262,6 +265,7 @@ failed_commit() {
 
 settings APP_RESTART=unless-stopped
 failed_commit "$crash_restarting" "crashing app without healthcheck that restarts"
+failed_commit "$crash_late" "app without healthcheck that crashes after 2 s and restarts"
 settings
 failed_commit "$crash_exited" "crashing app that exits 1"
 settings APP_RESTART=on-failure:3
