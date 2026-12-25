@@ -95,8 +95,7 @@ the global id as `{id}`, newest-first lists with an opaque cursor, and `PATCH` w
   and `PATHS.healthz` (`/healthz`, unversioned, not routed through Traefik).
 - `SERVICE_ROUTE_PREFIXES` — public path prefixes Traefik routes to each service.
 - `HEADERS` (lowercase, as Node exposes them): `x-request-id`, `traceparent`, `authorization`,
-  `x-hub-user-id`, `x-hub-device-id`, `x-hub-identity`, `idempotency-key`
-  (`IDEMPOTENCY_KEY_PATTERN`: 8–128 characters of `[A-Za-z0-9._:-]`). The last three are set by Traefik from
+  `x-hub-user-id`, `x-hub-device-id`, `x-hub-identity`. The last three are set by Traefik from
   the ForwardAuth response (`FORWARD_AUTH_RESPONSE_HEADERS`); `x-hub-identity` is the signed
   assertion that proves the other two came through ForwardAuth.
 - `REQUEST_ID_PATTERN` — accepted incoming request ids; anything else is replaced.

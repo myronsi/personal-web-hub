@@ -6,6 +6,7 @@ interface Call {
   url: string;
   method: string;
   headers: Record<string, string>;
+  body: unknown;
 }
 
 async function setup(responses: (() => Response | Promise<Response>)[]) {
@@ -18,6 +19,7 @@ async function setup(responses: (() => Response | Promise<Response>)[]) {
       url: input instanceof URL ? input.href : typeof input === 'string' ? input : input.url,
       method: init?.method ?? 'GET',
       headers: init?.headers as Record<string, string>,
+      body: init?.body,
     });
     const next = responses[Math.min(calls.length - 1, responses.length - 1)];
     return Promise.resolve(next!());
@@ -73,12 +75,17 @@ describe('ServiceClient', () => {
     expect(calls).toHaveLength(3);
   });
 
-  it('does not retry a POST without an idempotency key, nor a 4xx or 500', async () => {
+  it('does not retry a POST that is not marked idempotent, nor a 4xx or 500', async () => {
     const post = await setup([() => json(503, {})]);
     await expect(post.client.post('/v1/records', { title: 'x' })).rejects.toBeInstanceOf(
       ServiceCallError,
     );
     expect(post.calls).toHaveLength(1);
+    const dropped = await setup([networkDown, () => json(201, {})]);
+    await expect(dropped.client.post('/v1/records', { title: 'x' })).rejects.toThrow(
+      'fetch failed',
+    );
+    expect(dropped.calls).toHaveLength(1);
     for (const status of [400, 409, 500]) {
       const get = await setup([() => json(status, {})]);
       await expect(get.client.get('/v1/records/1')).rejects.toBeInstanceOf(ServiceCallError);
@@ -86,17 +93,12 @@ describe('ServiceClient', () => {
     }
   });
 
-  it('retries a POST that carries an idempotency key and sends the key every time', async () => {
-    const { client, calls } = await setup([networkDown, () => json(201, { id: 'r1' })]);
-    await expect(
-      client.post('/v1/records', { title: 'x' }, { idempotencyKey: 'create-0001' }),
-    ).resolves.toEqual({ id: 'r1' });
-    expect(calls.map((call) => call.headers['idempotency-key'])).toEqual([
-      'create-0001',
-      'create-0001',
-    ]);
-    await expect(client.post('/v1/records', {}, { idempotencyKey: 'bad key' })).rejects.toThrow(
-      'Invalid idempotency key',
-    );
+  it('retries a POST marked idempotent with the same body', async () => {
+    const { client, calls } = await setup([networkDown, () => json(200, { id: 'r1' })]);
+    await expect(client.post('/v1/records', { id: 'r1' }, { idempotent: true })).resolves.toEqual({
+      id: 'r1',
+    });
+    expect(calls.map((call) => call.body)).toEqual(['{"id":"r1"}', '{"id":"r1"}']);
+    expect(Object.keys(calls[0]!.headers)).not.toContain('idempotency-key');
   });
 });
