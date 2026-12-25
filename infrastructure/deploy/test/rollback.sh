@@ -17,6 +17,7 @@ next=$(printf '1%.0s' {1..40})
 corrupt=$(printf '2%.0s' {1..40})
 broken_migration=$(printf '3%.0s' {1..40})
 stuck=$(printf '4%.0s' {1..40})
+newer=$(printf '5%.0s' {1..40})
 identity_main="https://github.com/$repo/.github/workflows/ci.yml@refs/heads/main"
 
 if [ -n "$(docker ps -aq --filter "label=com.docker.compose.project=$project")" ]; then
@@ -35,7 +36,7 @@ cleanup() {
   docker ps -aq --filter "label=com.docker.compose.project=$project" | xargs -r docker rm -f >/dev/null
   docker network rm "${project}_edge" >/dev/null 2>&1 || true
   docker rm -f -v "$registry_name" "$blocker_name" >/dev/null 2>&1 || true
-  for sha in "$good" "$bad" "$other_branch" "$unsigned" "$next" "$broken_migration" "$stuck"; do docker rmi "${registry:-none}/hub-test:$sha" >/dev/null 2>&1 || true; done
+  for sha in "$good" "$bad" "$other_branch" "$unsigned" "$next" "$broken_migration" "$stuck" "$newer"; do docker rmi "${registry:-none}/hub-test:$sha" >/dev/null 2>&1 || true; done
   [ -z "$server_pid" ] || kill "$server_pid" 2>/dev/null || true
   rm -rf "$work"
 }
@@ -56,7 +57,8 @@ printf 'FROM %s\nRUN touch /healthy /broken-migration\n' "$busybox" | docker bui
 printf 'FROM %s\nRUN touch /healthy /stuck-migration\n' "$busybox" | docker build -q -t "$registry/hub-test:$stuck" - >/dev/null
 docker tag "$registry/hub-test:$good" "$registry/hub-test:$other_branch"
 docker tag "$registry/hub-test:$good" "$registry/hub-test:$next"
-for sha in "$good" "$bad" "$other_branch" "$unsigned" "$next" "$broken_migration" "$stuck"; do docker push -q "$registry/hub-test:$sha" >/dev/null; done
+docker tag "$registry/hub-test:$good" "$registry/hub-test:$newer"
+for sha in "$good" "$bad" "$other_branch" "$unsigned" "$next" "$broken_migration" "$stuck" "$newer"; do docker push -q "$registry/hub-test:$sha" >/dev/null; done
 
 digest_of() {
   docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$registry/hub-test:$1" | grep -m1 "^$registry/hub-test@" | sed 's/.*@//'
@@ -68,6 +70,7 @@ digest_of() {
   echo "$(digest_of "$next") $identity_main $next"
   echo "$(digest_of "$broken_migration") $identity_main $broken_migration"
   echo "$(digest_of "$stuck") $identity_main $stuck"
+  echo "$(digest_of "$newer") $identity_main $newer"
   echo "$(digest_of "$other_branch") https://github.com/$repo/.github/workflows/ci.yml@refs/heads/feature $other_branch"
 } >"$work/signatures"
 
@@ -109,7 +112,7 @@ green() {
     "$1" "${2:-main}" "${3:-push}" "${4:-$repo}" >"$api/repos/$repo/actions/workflows/ci.yml/runs"
 }
 
-for sha in "$good" "$bad" "$missing" "$other_branch" "$unsigned" "$next" "$broken_migration" "$stuck"; do release "$sha"; done
+for sha in "$good" "$bad" "$missing" "$other_branch" "$unsigned" "$next" "$broken_migration" "$stuck" "$newer"; do release "$sha"; done
 release "$escaping" escaping
 echo "not a tarball" >"$api/repos/$repo/tarball/$corrupt"
 
@@ -245,15 +248,24 @@ grep -qx "image busybox:1.37.0 is neither pinned by digest nor a hub image tagge
 busy="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 docker run -d -q --name "$blocker_name" -p "127.0.0.1:$busy:80" "$busybox" sleep 600 >/dev/null
 settings "APP_PORT=$busy"
-if run_deploy; then fail "busy port: deploy exited 0"; fi
-grep -q "^rollback: $next did not start (not a failed health check, not marked failed), " "$work/out" || fail "busy port: no rollback line"
-! grep -qx "$next" "$work/state/failed" || fail "busy port: marked failed"
+for try in 1 2; do
+  if run_deploy; then fail "busy port, try $try: deploy exited 0"; fi
+  grep -q "^rollback: $next did not start (not a failed health check, not marked failed), " "$work/out" || fail "busy port, try $try: no rollback line"
+  ! grep -qx "$next" "$work/state/failed" || fail "busy port, try $try: marked failed"
+done
+if run_deploy; then fail "busy port, try 3: deploy exited 0"; fi
+grep -q "^rollback: $next did not start 3 times (not a failed health check), not trying it again, " "$work/out" || fail "busy port, try 3: no give-up line"
+grep -qx "$next" "$work/state/failed" || fail "busy port, try 3: not given up"
 docker rm -f "$blocker_name" >/dev/null
 
 settings
-run_deploy || fail "next run with the port free: exited $?"
-[ "$(running)" = "$registry/hub-test:$next healthy $project" ] || fail "next run with the port free: running '$(running)'"
-[ "$(cat "$work/state/current")" = "$next" ] || fail "next run with the port free: not recorded as current"
+run_deploy || fail "run after giving up: exited $?"
+[ ! -s "$work/out" ] || fail "run after giving up: the commit was touched again"
+
+green "$newer"
+run_deploy || fail "newer commit after giving up: exited $?"
+[ "$(running)" = "$registry/hub-test:$newer healthy $project" ] || fail "newer commit after giving up: running '$(running)'"
+[ "$(cat "$work/state/current")" = "$newer" ] || fail "newer commit after giving up: not recorded as current"
 
 if [ "$failures" -gt 0 ]; then
   echo "$failures check(s) failed"

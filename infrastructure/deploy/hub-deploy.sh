@@ -178,6 +178,17 @@ outcome="did not start (not a failed health check, not marked failed)"
 if failed_health "$sha"; then
   echo "$sha" >>"$state/failed"
   outcome="failed health checks"
+else
+  last="" tries=0
+  [ ! -f "$state/tries" ] || read -r last tries <"$state/tries"
+  [ "$last" = "$sha" ] || tries=0
+  tries=$((tries + 1))
+  if [ "$tries" -ge 3 ]; then
+    tries=0
+    echo "$sha" >>"$state/failed"
+    outcome="did not start 3 times (not a failed health check), not trying it again"
+  fi
+  echo "$sha $tries" >"$state/tries"
 fi
 rm -rf "$release"
 if [ -z "$current" ]; then

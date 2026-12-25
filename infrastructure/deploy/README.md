@@ -67,12 +67,15 @@ pull is refused (`../README.md`, "Checking that a new image is public"). Until t
 - Log: `journalctl -u hub-deploy`. One line per deploy, for example `deployed <sha>` or
   `rollback: <failed sha> failed health checks, running <good sha>`.
 - State in `/var/lib/personal-web-hub` (root, `0700`): `current` holds the running commit,
-  `failed` the commits never to try again, `releases/<sha>` the running commit's Compose files,
-  `sigstore/` cosign's trust cache.
-- Only failed health checks (a container `unhealthy`, crashed or restarting, a migration stopped
-  at the timeout included) mark a commit failed. Anything else is retried at the next run: a broken unpack, a refused signature, a
-  server setting that breaks a limit (fix `hub.env`), and a busy port or Docker going away
-  during `up`, logged as `rollback: <sha> did not start (…, not marked failed), …`.
+  `failed` the commits never to try again, `tries` how often the last commit failed to start,
+  `releases/<sha>` the running commit's Compose files, `sigstore/` cosign's trust cache.
+- Failed health checks (a container `unhealthy`, crashed or restarting, a migration stopped at
+  the timeout included) mark a commit failed at once. A commit that fails at `up` without one (a
+  busy port, a service still `starting` at the timeout) is logged as
+  `rollback: <sha> did not start (…, not marked failed), …` and tried again. Each try restarts
+  the running services, so there are only three: the third line says `did not start 3 times` and
+  adds the commit to `failed`. Errors before `up` are retried without limit: a broken unpack, a
+  refused signature, a server setting that breaks a limit (fix `hub.env`).
 - `security refusal: the tarball of <sha> holds an unsafe entry (…)` is not a disk failure: the
   commit itself holds a link or path that points out of the release folder. Nothing starts and
   every run refuses it again until a newer green commit replaces it. Look at that commit.
