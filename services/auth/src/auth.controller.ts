@@ -2,8 +2,10 @@ import { HEADERS } from '@hub/contracts';
 import {
   ACCESS_TOKEN_TTL_SECONDS,
   AUTH_ROUTES,
+  LoginRequestSchema,
   REFRESH_COOKIE_NAME,
   TotpConfirmRequestSchema,
+  type LoginRequest,
   type SessionResponse,
   type TotpConfirmRequest,
   type TotpEnrolmentResponse,
@@ -12,7 +14,7 @@ import { ProblemError, Public, TokenIssuer, ZodValidationPipe as Zod } from '@hu
 import { Body, Controller, Get, Headers, HttpCode, Inject, Post, Res } from '@nestjs/common';
 import type { ServerResponse } from 'node:http';
 import { AccessTokens } from './access-token.js';
-import { AuthStore, type NewSession } from './auth.store.js';
+import { AuthStore, SignInLocked, type NewSession } from './auth.store.js';
 import { base32, otpauthUri } from './totp.js';
 
 export const REFRESH_COOKIE_MAX_AGE_SECONDS = 90 * 24 * 60 * 60;
@@ -20,6 +22,17 @@ export const REFRESH_COOKIE_MAX_AGE_SECONDS = 90 * 24 * 60 * 60;
 export const refreshCookie = (deviceToken: string): string =>
   `${REFRESH_COOKIE_NAME}=${deviceToken}; HttpOnly; Secure; SameSite=Strict; ` +
   `Path=${AUTH_ROUTES.refresh.path}; Max-Age=${REFRESH_COOKIE_MAX_AGE_SECONDS}`;
+
+async function withRetryAfter<T>(attempt: Promise<T>, response: ServerResponse): Promise<T> {
+  try {
+    return await attempt;
+  } catch (error) {
+    if (error instanceof SignInLocked) {
+      response.setHeader('Retry-After', String(error.retryAfterSeconds));
+    }
+    throw error;
+  }
+}
 
 @Controller('v1/auth')
 @Public()
@@ -48,8 +61,18 @@ export class AuthController {
     @Body(new Zod(TotpConfirmRequestSchema)) body: TotpConfirmRequest,
     @Res({ passthrough: true }) response: ServerResponse,
   ): Promise<SessionResponse> {
-    const session = await this.store.confirmEnrolment(body.enrolmentId, body.code, body.device);
-    return this.respond(session, response);
+    const session = this.store.confirmEnrolment(body.enrolmentId, body.code, body.device);
+    return this.respond(await withRetryAfter(session, response), response);
+  }
+
+  @Post('login')
+  @HttpCode(200)
+  async login(
+    @Body(new Zod(LoginRequestSchema)) body: LoginRequest,
+    @Res({ passthrough: true }) response: ServerResponse,
+  ): Promise<SessionResponse> {
+    const session = this.store.login(body.code, body.device);
+    return this.respond(await withRetryAfter(session, response), response);
   }
 
   @Get('verify')
