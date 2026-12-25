@@ -388,7 +388,9 @@ describe.skipIf(!inject('dockerAvailable'))('auth on real Postgres', () => {
       .send({ enrolmentId: randomUUID(), code: codeFor(ownerSecret), device });
     expect(confirm.status).toBe(429);
     expect((await audit()).slice(-5)).toEqual(Array<string>(5).fill('auth.login.failed locked'));
-    await db().query("UPDATE audit_log SET at = at - interval '15 minutes'");
+    await db().query(
+      "UPDATE audit_log SET at = at - interval '15 minutes' WHERE data ->> 'reason' = 'invalid_code'",
+    );
     const unlocked = await login(codeFor(ownerSecret));
     expect(unlocked.status).toBe(200);
     const last = SessionResponseSchema.parse(unlocked.body);
