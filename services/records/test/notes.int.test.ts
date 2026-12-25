@@ -6,7 +6,15 @@ import {
   NoteRecordSchema as NoteRecord,
   NoteVersionPageSchema as VersionPage,
 } from '@hub/contracts/api/records';
-import { configureApp, DATABASE, EVENT_BUS, migrate, TokenIssuer } from '@hub/service-kit';
+import {
+  configureApp,
+  createLogger,
+  DATABASE,
+  EVENT_BUS,
+  migrate,
+  PgDatabase,
+  TokenIssuer,
+} from '@hub/service-kit';
 import type { Database, ServiceConfig } from '@hub/service-kit';
 import { createTestConfig, forwardAuthHeaders, InMemoryBus } from '@hub/service-kit/testing';
 import type { INestApplication } from '@nestjs/common';
@@ -14,7 +22,7 @@ import { Test } from '@nestjs/testing';
 import { importJWK, SignJWT } from 'jose';
 import request from 'supertest';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, inject, it, onTestFinished } from 'vitest';
 import { AppModule } from '../src/app.module.js';
 import { NotesStore } from '../src/notes.store.js';
 
@@ -23,6 +31,7 @@ const PASSWORDS = {
   POSTGRES_PASSWORD: 'admin-test-only',
   HUB_BUS_DB_PASSWORD: 'bus-test-only',
   RECORDS_DB_PASSWORD: 'records-test-only',
+  RECORDS_OWNER_DB_PASSWORD: 'records-owner-test-only',
 };
 type Headers = Record<string, string>;
 
@@ -32,13 +41,19 @@ describe.skipIf(!inject('dockerAvailable'))('records notes on real Postgres', ()
   let pairs: Awaited<ReturnType<typeof createTestConfig>>['pairs'];
   let app: INestApplication;
 
-  async function startApp(): Promise<INestApplication> {
+  function databaseOf(username: string, password: string) {
     const url = new URL(`postgres://${container.getHost()}/hub`);
     url.port = String(container.getMappedPort(5432));
-    url.username = 'svc_records';
-    url.password = PASSWORDS.RECORDS_DB_PASSWORD;
-    config = { ...config, database: { url: url.href, schema: 'records' } };
-    await migrate(config, path('../migrations'));
+    url.username = username;
+    url.password = password;
+    return { url: url.href, schema: 'records' };
+  }
+
+  const ownerDatabase = () => databaseOf('own_records', PASSWORDS.RECORDS_OWNER_DB_PASSWORD);
+
+  async function startApp(): Promise<INestApplication> {
+    await migrate({ ...config, database: ownerDatabase() }, path('../migrations'));
+    config = { ...config, database: databaseOf('svc_records', PASSWORDS.RECORDS_DB_PASSWORD) };
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule.register({ config, background: false })],
     })
@@ -403,12 +418,36 @@ describe.skipIf(!inject('dockerAvailable'))('records notes on real Postgres', ()
     for (const statement of [
       "UPDATE record_versions SET fields = '{}'",
       'DELETE FROM record_versions',
-      'TRUNCATE record_versions',
-      'TRUNCATE records CASCADE',
     ]) {
       await expect(db.query(statement)).rejects.toThrow('record_versions is append-only');
     }
+    const owner = new PgDatabase({
+      connectionString: ownerDatabase().url,
+      schema: 'records',
+      logger: createLogger({ service: 'records', level: 'silent' }),
+    });
+    onTestFinished(() => owner.close());
+    for (const statement of ['TRUNCATE record_versions', 'TRUNCATE records CASCADE']) {
+      await expect(owner.query(statement)).rejects.toThrow('record_versions is append-only');
+    }
     expect(await versions()).toEqual(stored);
+  });
+
+  it('gives the records role rows to work with and no say over the schema', async () => {
+    const db = app.get<Database>(DATABASE);
+    for (const statement of [
+      'ALTER TABLE record_versions ADD COLUMN extra text',
+      'ALTER TABLE record_versions DISABLE TRIGGER record_versions_append_only',
+      'DROP TRIGGER record_versions_append_only ON record_versions',
+      'DROP TABLE record_versions',
+      'DROP FUNCTION refuse_record_version_change CASCADE',
+      'TRUNCATE record_versions',
+      'CREATE TABLE extra (id integer)',
+      'SELECT * FROM schema_migrations',
+      'DELETE FROM schema_migrations',
+    ]) {
+      await expect(db.query(statement), statement).rejects.toMatchObject({ code: '42501' });
+    }
   });
 
   it('keeps notes and versions across a restart of the service and the database', async () => {

@@ -7,6 +7,7 @@ settings (`check-compose.py`), pulls the images CI pushed and checks with `cosig
 was signed by the job `images` of `ci.yml` on `main` for exactly this commit. Only then it starts
 the pulled digests and waits for the health checks. If they fail, it starts the last good commit again and never tries the failed one again.
 
+Migrations run in a one-shot container (`records-migrate`) before the service starts (ADR 041).
 `HUB_HEALTH_TIMEOUT` (default 180 s) covers one-shot migration containers (`*-migrate`) and
 health checks together, and one statement may take 30 s. A deploy counts only when every
 `*-migrate` step has exited `0`, even if Compose already reported success. A migration that fails
@@ -14,6 +15,10 @@ or takes longer is a failed deploy: the commit goes to `failed`, a still running
 container is stopped, its transaction is rolled back, and the previous commit starts again.
 
 Rollback does not undo database migrations; the rule that keeps this safe is in ADR 040.
+
+A database created before ADR 041 has to be created again once, with
+`RECORDS_OWNER_DB_PASSWORD` and `RECORDS_OWNER_DATABASE_URL` already in `hub.env`. This drops
+its data.
 
 ## Install (the CEO, as root)
 

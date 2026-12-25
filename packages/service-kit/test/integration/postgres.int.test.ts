@@ -77,7 +77,6 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
         ...SYNTHETIC_TEST_PASSWORDS,
         POSTGRES_USER: 'hub_admin',
         POSTGRES_DB: 'hub',
-        HUB_OWNER_SERVICES: 'records',
       })
       .withCopyFilesToContainer([
         {

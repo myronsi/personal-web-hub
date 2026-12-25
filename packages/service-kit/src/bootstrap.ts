@@ -45,7 +45,6 @@ export function configureApp(app: INestApplication): void {
 
 export interface RunServiceOptions {
   config: ServiceConfig;
-  migrationsDir?: string;
 }
 
 export type RootModule = Parameters<typeof NestFactory.create>[0];
@@ -54,7 +53,6 @@ export async function runService(
   rootModule: RootModule,
   options: RunServiceOptions,
 ): Promise<INestApplication> {
-  await migrate(options.config, options.migrationsDir);
   const app = await NestFactory.create<NestExpressApplication>(rootModule, { bufferLogs: true });
   app.useLogger(app.get(PinoNestLogger));
   configureApp(app);
