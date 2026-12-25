@@ -138,6 +138,16 @@ describe.skipIf(!docker)('Postgres init script and service-kit against real Post
     notifications: SYNTHETIC_TEST_PASSWORDS.NOTIFICATIONS_DB_PASSWORD,
   };
 
+  it('lets a split service use the sequences of the tables its owner creates', async () => {
+    const owner = migrationDb('records');
+    await owner.query('CREATE TABLE records.sequence_probe (id serial)');
+    await owner.close();
+    const inserted = await serviceDb('records').query(
+      'INSERT INTO records.sequence_probe DEFAULT VALUES RETURNING id',
+    );
+    expect(inserted.rows).toEqual([{ id: 1 }]);
+  });
+
   it('each service migrates only its own schema', async () => {
     for (const service of Object.keys(SERVICES) as (keyof typeof SERVICES)[]) {
       const applied = await runMigrations({

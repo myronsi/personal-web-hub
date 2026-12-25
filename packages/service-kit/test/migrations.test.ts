@@ -13,7 +13,16 @@ import { PgliteDatabase } from '../src/testing/pglite.js';
 
 describe('findSchemaViolations', () => {
   it('refuses statements that would leave the migration transaction', () => {
-    for (const statement of ['COMMIT', 'commit work', 'ROLLBACK', 'BEGIN', 'END', 'ABORT']) {
+    for (const statement of [
+      'COMMIT',
+      'commit work',
+      'ROLLBACK',
+      'BEGIN',
+      'END',
+      'ABORT',
+      'START TRANSACTION',
+      "prepare transaction 'x'",
+    ]) {
       expect(findSchemaViolations(`CREATE TABLE t (x int); ${statement};`, 'records')).toContain(
         'controls the transaction',
       );

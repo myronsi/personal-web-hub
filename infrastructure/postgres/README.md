@@ -13,8 +13,8 @@
     `search_path = <service>, extensions`;
   - for a service in `HUB_OWNER_SERVICES` (default none) the schema belongs to `own_<service>`
     (password `<SERVICE>_OWNER_DB_PASSWORD`, connection limit 3), and `svc_<service>` may only
-    select, insert, update and delete rows of the tables the owner creates, with no access to
-    `schema_migrations`. Without it, `svc_<service>` owns the schema (ADR 033).
+    select, insert, update and delete rows of the tables the owner creates and use their
+    sequences, with no access to `schema_migrations`. Without it, `svc_<service>` owns the schema (ADR 033).
 - Passwords come from the root `.env` (`*_DB_PASSWORD`, `HUB_BUS_DB_PASSWORD`); the script
   refuses to run when one is empty. Nothing in the script is a secret.
 - No port is published: services reach Postgres as `postgres:5432` on the internal network.
