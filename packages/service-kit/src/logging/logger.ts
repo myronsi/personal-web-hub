@@ -7,6 +7,7 @@ import {
   isServerError,
   redactedMessage,
 } from '../db/errors.js';
+import { serializeError } from './safe-error.js';
 
 export type { Logger };
 
@@ -61,15 +62,6 @@ export function censorSensitive(value: unknown, depth = 0): unknown {
   );
 }
 
-function serializeError(error: unknown): unknown {
-  if (isServerError(error)) {
-    const { code, routine, severity } = error;
-    return { code, message: redactedMessage(error), routine, severity };
-  }
-  const code = connectionFailureCode(error);
-  return code ? { code, message: CONNECTION_FAILED } : pino.stdSerializers.err(error as Error);
-}
-
 function safeMessage(error: unknown): string | undefined {
   if (isServerError(error)) {
     return redactedMessage(error);
@@ -92,7 +84,7 @@ export function createLogger(options: CreateLoggerOptions): Logger {
       level: (label) => ({ level: label }),
       log: (object) => censorSensitive(object) as Record<string, unknown>,
     },
-    serializers: { err: serializeError },
+    serializers: { err: (error: unknown) => censorSensitive(serializeError(error)) },
     hooks: {
       logMethod(args, method) {
         const [first, text, ...rest] = args as unknown[];
