@@ -112,6 +112,7 @@ release() {
   [ "${2:-}" != escaping ] || ln -s /etc "$src/infrastructure/outside"
   case "${2:-}" in
     crash) sed -i "s/'sleep 3600'/'exit 1'/" "$src/infrastructure/compose.yaml" ;;
+    crash-loop) sed -i -e "s/'sleep 3600'/'exit 1'/" -e "s|test: \['CMD', 'test', '-f', '/healthy'\]|disable: true|" "$src/infrastructure/compose.yaml" ;;
     quits) sed -i "s/'sleep 3600'/'exit 0'/" "$src/infrastructure/compose.yaml" ;;
     broken-step) sed -i "s/command: \['sh', '-c', 'exit 0'\]/command: ['sh', '-c', 'exit 1']/" "$src/infrastructure/compose.yaml" ;;
     slow) sed -i 's/interval: 1s/interval: 1h/' "$src/infrastructure/compose.yaml" ;;
@@ -127,7 +128,7 @@ green() {
 
 for sha in "$good" "$bad" "$missing" "$other_branch" "$unsigned" "$next"; do release "$sha"; done
 release "$escaping" escaping
-release "$crash_restarting" crash
+release "$crash_restarting" crash-loop
 release "$crash_exited" crash
 release "$quits" quits
 release "$broken_step" broken-step
@@ -260,7 +261,7 @@ failed_commit() {
 }
 
 settings APP_RESTART=unless-stopped
-failed_commit "$crash_restarting" "crashing app that restarts"
+failed_commit "$crash_restarting" "crashing app without healthcheck that restarts"
 settings
 failed_commit "$crash_exited" "crashing app that exits 1"
 settings APP_RESTART=on-failure:3
