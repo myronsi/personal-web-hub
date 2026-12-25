@@ -71,8 +71,10 @@ last_line() {
 }
 
 container_states() {
-  local ids containers
-  ids="$(compose "$1" ps -a -q 2>/dev/null)" && [ -n "$ids" ] || return 1
+  local ids containers services
+  mapfile -t services < <(compose "$1" config --services 2>/dev/null)
+  [ "${#services[@]}" -gt 0 ] || return 1
+  ids="$(compose "$1" ps -a -q "${services[@]}" 2>/dev/null)" && [ -n "$ids" ] || return 1
   mapfile -t containers <<<"$ids"
   docker inspect --format '{{.Name}} {{.RestartCount}} {{.State.Status}} {{.State.ExitCode}} {{or .HostConfig.RestartPolicy.Name "no"}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "${containers[@]}" 2>/dev/null
 }

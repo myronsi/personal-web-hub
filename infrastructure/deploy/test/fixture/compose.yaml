@@ -30,5 +30,13 @@ services:
     mem_limit: 16m
     networks: [edge]
 
+  optional:
+    image: busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+    profiles: [optional]
+    command: ['sleep', '3600']
+    restart: unless-stopped
+    mem_limit: 16m
+    networks: [edge]
+
 networks:
   edge: {}

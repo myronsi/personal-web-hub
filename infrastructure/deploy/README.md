@@ -85,7 +85,15 @@ pull is refused (`../README.md`, "Checking that a new image is public"). Until t
 - A one-shot step is ready only as `exited 0`. Compose sometimes stops waiting for a long step at
   `--wait-timeout` and answers success while it still runs; such a commit fails. So every
   long-running service sets a restart policy (`x-hardening` gives `unless-stopped`): Docker's
-  default `no` is what marks a one-shot step.
+  default `no` is what marks a one-shot step. `check-compose.py` refuses a service without an
+  explicit `restart:`, and `"no"` for a service that no other service waits for with
+  `service_completed_successfully`.
+- A one-shot step has no restart policy. A step with any other policy, `on-failure` included,
+  counts as a long-running service, so its exit fails the deploy even with 0, also after a
+  failed first try: that is intended, a migration runs once.
+- Only services of the active profiles (`HUB_PROFILES`) are judged. A stopped container of a
+  profile that is switched off, such as `llm` after `docker stop`, stays in the project and is
+  not looked at.
 - `security refusal: the tarball of <sha> holds an unsafe entry (…)` is not a disk failure: the
   commit itself holds a link or path that points out of the release folder. Nothing starts and
   every run refuses it again until a newer green commit replaces it. Look at that commit.

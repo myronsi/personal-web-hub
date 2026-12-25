@@ -118,7 +118,7 @@ release() {
     crash-late) sed -i -e "s/'sleep 3600'/'sleep 2; exit 1'/" -e '/healthcheck:/d' -e "/test: \['CMD', 'test'/d" -e '/interval: 1s/d' -e '/retries: 3/d' "$src/infrastructure/compose.yaml" ;;
     quits) sed -i -e "s/'sleep 3600'/'exit 0'/" -e '/healthcheck:/d' -e "/test: \['CMD', 'test'/d" -e '/interval: 1s/d' -e '/retries: 3/d' "$src/infrastructure/compose.yaml" ;;
     broken-step) sed -i "s/command: \['sh', '-c', 'exit 0'\]/command: ['sh', '-c', 'exit 1']/" "$src/infrastructure/compose.yaml" ;;
-    stuck-step) sed -i -e "s/'exit 0'/'sleep 600'/" -e '/^    depends_on:$/d' -e '/^      step:$/d' -e '/condition: service_completed_successfully/d' "$src/infrastructure/compose.yaml" ;;
+    stuck-step) sed -i "s/'exit 0'/'sleep 600'/" "$src/infrastructure/compose.yaml" ;;
     slow) sed -i 's/interval: 1s/interval: 1h/' "$src/infrastructure/compose.yaml" ;;
   esac
   tar -czf "$api/repos/$repo/tarball/$sha" -C "$work/src" "example-hub-$sha"
@@ -243,6 +243,12 @@ grep -qx "image busybox:1.37.0 is neither pinned by digest nor a hub image tagge
 ! grep -qx "$next" "$work/state/failed" || fail "image by tag only: marked failed"
 [ "$(started_at)" = "$before" ] || fail "image by tag only: the container was restarted"
 
+HUB_IMAGE_TAG="$good" docker compose -p "$project" --env-file "$work/hub.env" \
+  -f "$work/state/releases/$(cat "$work/state/current")/infrastructure/compose.yaml" --profile optional up -d --no-deps optional >/dev/null 2>&1
+docker kill "${project}-optional-1" >/dev/null
+[ "$(docker inspect "${project}-optional-1" --format '{{.State.Status}} {{.State.ExitCode}}')" = "exited 137" ] ||
+  fail "disabled profile: no stopped container to start with"
+
 busy="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 docker run -d -q --name "$blocker_name" -p "127.0.0.1:$busy:80" "$busybox" sleep 600 >/dev/null
 settings "APP_PORT=$busy"
@@ -255,6 +261,8 @@ settings
 run_deploy || fail "next run with the port free: exited $?"
 [ "$(running)" = "$registry/hub-test:$next healthy $project" ] || fail "next run with the port free: running '$(running)'"
 [ "$(cat "$work/state/current")" = "$next" ] || fail "next run with the port free: not recorded as current"
+[ "$(docker inspect "${project}-optional-1" --format '{{.State.Status}} {{.State.ExitCode}}')" = "exited 137" ] ||
+  fail "disabled profile: the stopped container was removed, so the deploy did not face it"
 
 failed_commit() {
   local sha="$1" name="$2"
@@ -269,13 +277,13 @@ failed_commit() {
 settings APP_RESTART=unless-stopped
 failed_commit "$crash_restarting" "crashing app without healthcheck that restarts"
 failed_commit "$crash_late" "app without healthcheck that crashes after 2 s and restarts"
-settings APP_RESTART=no
+settings APP_RESTART=on-failure:1
 failed_commit "$crash_exited" "crashing app that exits 1"
 settings APP_RESTART=on-failure:3
 failed_commit "$quits" "long-running app without healthcheck that exits 0"
 settings
 failed_commit "$broken_step" "one-shot step that exits 1"
-failed_commit "$stuck_step" "one-shot step still running when up returns"
+EXTRA_PATH="$work/compose-says-yes:" HEALTH_TIMEOUT=5 failed_commit "$stuck_step" "one-shot step still running when up says yes"
 
 green "$slow"
 if EXTRA_PATH="$work/compose-says-yes:" HEALTH_TIMEOUT=3 run_deploy; then fail "still starting after up said yes: deploy exited 0"; fi
